@@ -56,6 +56,43 @@ void drawStreetText (juce::Graphics& g,
     g.setColour (juce::Colours::black);
     g.drawText (text, bounds, justification, false);
 }
+
+juce::Image trimTransparentMargins (const juce::Image& img)
+{
+    if (! img.isValid())
+        return img;
+
+    const int w = img.getWidth();
+    const int h = img.getHeight();
+    if (w <= 0 || h <= 0)
+        return img;
+
+    juce::Image::BitmapData srcData (img, juce::Image::BitmapData::readOnly);
+
+    int minX = w;
+    int minY = h;
+    int maxX = -1;
+    int maxY = -1;
+
+    for (int y = 0; y < h; ++y)
+    {
+        for (int x = 0; x < w; ++x)
+        {
+            if (srcData.getPixelColour (x, y).getAlpha() > 10)
+            {
+                if (x < minX) minX = x;
+                if (y < minY) minY = y;
+                if (x > maxX) maxX = x;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+
+    if (maxX >= minX && maxY >= minY)
+        return img.getClippedImage ({ minX, minY, maxX - minX + 1, maxY - minY + 1 });
+
+    return img;
+}
 } // namespace
 
 //==============================================================================
@@ -518,18 +555,12 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
 {
     setResizable (true, true);
     setResizeLimits (550, 385, 1600, 1120);
-    if (auto* constrainer = getConstrainer())
-        constrainer->setFixedAspectRatio (static_cast<double> (baseWidth) / static_cast<double> (baseHeight));
+    if (auto* ratioConstrainer = getConstrainer())
+        ratioConstrainer->setFixedAspectRatio (static_cast<double> (baseWidth) / static_cast<double> (baseHeight));
 
     setSize (baseWidth, baseHeight);
 
-    logoImage = loadAssetImage ("LOGOINKRUSH.png");
-    if (logoImage.isValid())
-    {
-        const auto contentBounds = logoImage.getBoundsOfContent();
-        if (! contentBounds.isEmpty())
-            logoImage = logoImage.getClippedImage (contentBounds);
-    }
+    logoImage       = trimTransparentMargins (loadAssetImage ("LOGOINKRUSH.png"));
 
     fondoWhiteImg   = loadAssetImage ("fondo-white.png");
     cityImg         = loadAssetImage ("city.png");
