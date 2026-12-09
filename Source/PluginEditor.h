@@ -27,6 +27,31 @@ public:
                          bool shouldDrawButtonAsHighlighted,
                          bool shouldDrawButtonAsDown) override;
 
+    void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override;
+
+    void drawPopupMenuItem (juce::Graphics& g,
+                            const juce::Rectangle<int>& area,
+                            bool isSeparator,
+                            bool isActive,
+                            bool isHighlighted,
+                            bool isTicked,
+                            bool hasSubMenu,
+                            const juce::String& text,
+                            const juce::String& shortcutKeyText,
+                            const juce::Drawable* icon,
+                            const juce::Colour* textColourToUse) override;
+
+    juce::Font getPopupMenuFont() override;
+
+    void drawAlertBox (juce::Graphics& g,
+                       juce::AlertWindow& alert,
+                       const juce::Rectangle<int>& textArea,
+                       juce::TextLayout& textLayout) override;
+
+    juce::Font getAlertWindowTitleFont() override;
+    juce::Font getAlertWindowMessageFont() override;
+    juce::Font getAlertWindowFont() override;
+
 private:
     void drawKnobGraphics (juce::Graphics& g, juce::Rectangle<float> bounds, float angle) const;
 
@@ -66,6 +91,9 @@ private:
     static constexpr int baseHeight = 700;
 
     void timerCallback() override;
+    void showPresetMenu();
+    void showSavePresetDialog();
+    void syncPresetButtonText();
     juce::Image loadAssetImage (const juce::String& fileName) const;
 
     InkrushAudioProcessor& audioProcessor;
@@ -81,16 +109,19 @@ private:
 
     // Preset selector: < PRESET >
     juce::TextButton prevPresetButton { "<" };
-    juce::Label presetLabel;
+    juce::TextButton presetMenuButton { "PRESET" };
     juce::TextButton nextPresetButton { ">" };
+    juce::Component::SafePointer<juce::AlertWindow> activeAlertWindow;
 
     // Knobs
+    juce::Slider feedbackKnob;
     juce::Slider lowPassKnob;
     juce::Slider highPassKnob;
     juce::Slider bitsKnob;
     juce::Slider mixKnob;
     juce::Slider crushKnob;
 
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> feedbackAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> lowPassAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> highPassAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bitsAttachment;

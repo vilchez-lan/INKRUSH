@@ -125,6 +125,15 @@ InkrushKnobLookAndFeel::InkrushKnobLookAndFeel (juce::Image bordeImg, juce::Imag
     : bordeImage (std::move (bordeImg)),
       perillaImage (std::move (perillaImg))
 {
+    setColour (juce::PopupMenu::backgroundColourId,            juce::Colours::white);
+    setColour (juce::PopupMenu::textColourId,                  juce::Colours::black);
+    setColour (juce::PopupMenu::headerTextColourId,            juce::Colours::black);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colours::black);
+    setColour (juce::PopupMenu::highlightedTextColourId,       juce::Colours::white);
+
+    setColour (juce::AlertWindow::backgroundColourId,          juce::Colours::white);
+    setColour (juce::AlertWindow::textColourId,                juce::Colours::black);
+    setColour (juce::AlertWindow::outlineColourId,             juce::Colours::black);
 }
 
 void InkrushKnobLookAndFeel::drawKnobGraphics (juce::Graphics& g,
@@ -183,23 +192,139 @@ void InkrushKnobLookAndFeel::drawRotarySlider (juce::Graphics& g,
     drawKnobGraphics (g, bounds, angle);
 }
 
-void InkrushKnobLookAndFeel::drawButtonBackground (juce::Graphics&,
-                                                   juce::Button&,
+void InkrushKnobLookAndFeel::drawButtonBackground (juce::Graphics& g,
+                                                   juce::Button& button,
                                                    const juce::Colour&,
-                                                   bool,
-                                                   bool)
+                                                   bool shouldDrawButtonAsHighlighted,
+                                                   bool shouldDrawButtonAsDown)
 {
+    if (static_cast<bool> (button.getProperties().getWithDefault ("inkTransparent", false)))
+        return;
+
+    const auto bounds = button.getLocalBounds().toFloat().reduced (1.0f);
+    const bool inverted = shouldDrawButtonAsHighlighted || shouldDrawButtonAsDown;
+
+    g.setColour (inverted ? juce::Colours::black : juce::Colours::white);
+    g.fillRoundedRectangle (bounds, 4.0f);
+
+    g.setColour (juce::Colours::black);
+    g.drawRoundedRectangle (bounds, 4.0f, 1.8f);
 }
 
 void InkrushKnobLookAndFeel::drawButtonText (juce::Graphics& g,
                                              juce::TextButton& button,
-                                             bool,
-                                             bool)
+                                             bool shouldDrawButtonAsHighlighted,
+                                             bool shouldDrawButtonAsDown)
 {
     const auto bounds = button.getLocalBounds().toFloat();
-    const float fontSize = juce::jmax (12.0f, bounds.getHeight() * 0.68f);
-    drawStreetText (g, button.getButtonText(), bounds, fontSize, juce::Justification::centred, false);
+    const juce::String text = button.getButtonText();
+
+    if (static_cast<bool> (button.getProperties().getWithDefault ("inkTransparent", false)))
+    {
+        float fontSize = juce::jmax (12.0f, bounds.getHeight() * 0.65f);
+        auto font = makeStreetFont (fontSize);
+        const float maxTextW = juce::jmax (16.0f, bounds.getWidth() - 8.0f);
+        const float textW = font.getStringWidthFloat (text);
+        if (textW > maxTextW && textW > 0.0f)
+            fontSize = juce::jmax (10.5f, fontSize * (maxTextW / textW));
+
+        drawStreetText (g, text, bounds, fontSize, juce::Justification::centred, false);
+        return;
+    }
+
+    const bool inverted = shouldDrawButtonAsHighlighted || shouldDrawButtonAsDown;
+    g.setColour (inverted ? juce::Colours::white : juce::Colours::black);
+    g.setFont (makeStreetFont (juce::jmax (12.0f, bounds.getHeight() * 0.48f)));
+    g.drawFittedText (text, button.getLocalBounds().reduced (6, 2), juce::Justification::centred, 1);
 }
+
+void InkrushKnobLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
+{
+    g.fillAll (juce::Colours::white);
+    g.setColour (juce::Colours::black);
+    g.drawRect (0, 0, width, height, 2);
+}
+
+void InkrushKnobLookAndFeel::drawPopupMenuItem (juce::Graphics& g,
+                                                const juce::Rectangle<int>& area,
+                                                bool isSeparator,
+                                                bool isActive,
+                                                bool isHighlighted,
+                                                bool isTicked,
+                                                bool hasSubMenu,
+                                                const juce::String& text,
+                                                const juce::String&,
+                                                const juce::Drawable*,
+                                                const juce::Colour*)
+{
+    if (isSeparator)
+    {
+        const auto sepRect = area.reduced (8, 0).withHeight (1).withCentre (area.getCentre());
+        g.setColour (juce::Colours::black);
+        g.fillRect (sepRect);
+        return;
+    }
+
+    const bool highlighted = isHighlighted && isActive;
+    auto r = area.reduced (3, 1);
+
+    if (highlighted)
+    {
+        g.setColour (juce::Colours::black);
+        g.fillRect (r);
+    }
+
+    const juce::Colour inkColour = highlighted
+        ? juce::Colours::white
+        : (isActive ? juce::Colours::black : juce::Colour (0xff888888));
+
+    g.setColour (inkColour);
+
+    auto tickArea = r.removeFromLeft (20);
+    if (isTicked)
+    {
+        juce::Path tick;
+        const float cx = static_cast<float> (tickArea.getCentreX());
+        const float cy = static_cast<float> (tickArea.getCentreY());
+        tick.startNewSubPath (cx - 4.5f, cy + 0.5f);
+        tick.lineTo (cx - 1.2f, cy + 4.0f);
+        tick.lineTo (cx + 5.0f, cy - 3.5f);
+        g.strokePath (tick, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    if (hasSubMenu)
+    {
+        auto arrowArea = r.removeFromRight (16);
+        const float cx = static_cast<float> (arrowArea.getCentreX());
+        const float cy = static_cast<float> (arrowArea.getCentreY());
+        juce::Path arrow;
+        arrow.addTriangle (cx - 3.0f, cy - 4.5f, cx - 3.0f, cy + 4.5f, cx + 3.5f, cy);
+        g.fillPath (arrow);
+    }
+
+    g.setFont (getPopupMenuFont());
+    g.drawFittedText (text, r.reduced (2, 0), juce::Justification::centredLeft, 1);
+}
+
+juce::Font InkrushKnobLookAndFeel::getPopupMenuFont()
+{
+    return makeStreetFont (15.0f);
+}
+
+void InkrushKnobLookAndFeel::drawAlertBox (juce::Graphics& g,
+                                           juce::AlertWindow& alert,
+                                           const juce::Rectangle<int>& textArea,
+                                           juce::TextLayout& textLayout)
+{
+    g.fillAll (juce::Colours::white);
+    g.setColour (juce::Colours::black);
+    g.drawRect (alert.getLocalBounds(), 2);
+    textLayout.draw (g, textArea.toFloat());
+}
+
+juce::Font InkrushKnobLookAndFeel::getAlertWindowTitleFont()   { return makeStreetFont (18.0f); }
+juce::Font InkrushKnobLookAndFeel::getAlertWindowMessageFont() { return makeStreetFont (14.5f); }
+juce::Font InkrushKnobLookAndFeel::getAlertWindowFont()        { return makeStreetFont (14.5f); }
 
 //==============================================================================
 InkLevelMeter::InkLevelMeter (Side meterSide) : side (meterSide) {}
@@ -317,33 +442,36 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
 
     knobLookAndFeel = std::make_unique<InkrushKnobLookAndFeel> (bordePerillaImg, perillaImg);
 
-    // Selector de presets: < PRESET >
-    auto setupArrowBtn = [this] (juce::TextButton& btn, int delta)
+    // Selector de presets: < PRESET > (flechas recorren Factory + User en secuencia)
+    auto setupHeaderBtn = [this] (juce::TextButton& btn)
     {
+        btn.getProperties().set ("inkTransparent", true);
         btn.setColour (juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
         btn.setColour (juce::TextButton::buttonOnColourId, juce::Colours::transparentBlack);
         btn.setColour (juce::TextButton::textColourOffId, juce::Colours::black);
         btn.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
         btn.setLookAndFeel (knobLookAndFeel.get());
-        btn.onClick = [this, delta]
-        {
-            audioProcessor.applyPreset (audioProcessor.getActivePresetIndex() + delta);
-            const auto& presets = InkrushAudioProcessor::getPresets();
-            const int idx = audioProcessor.getActivePresetIndex();
-            if (juce::isPositiveAndBelow (idx, static_cast<int> (presets.size())))
-                presetLabel.setText (presets[static_cast<size_t> (idx)].name, juce::dontSendNotification);
-        };
         addAndMakeVisible (btn);
     };
 
-    setupArrowBtn (prevPresetButton, -1);
-    setupArrowBtn (nextPresetButton, +1);
+    setupHeaderBtn (prevPresetButton);
+    setupHeaderBtn (presetMenuButton);
+    setupHeaderBtn (nextPresetButton);
 
-    presetLabel.setText ("PRESET", juce::dontSendNotification);
-    presetLabel.setJustificationType (juce::Justification::centred);
-    presetLabel.setColour (juce::Label::textColourId, juce::Colours::black);
-    presetLabel.setFont (makeStreetFont (24.0f));
-    addAndMakeVisible (presetLabel);
+    prevPresetButton.onClick = [this]
+    {
+        audioProcessor.stepPreset (-1);
+        syncPresetButtonText();
+    };
+
+    nextPresetButton.onClick = [this]
+    {
+        audioProcessor.stepPreset (+1);
+        syncPresetButtonText();
+    };
+
+    presetMenuButton.onClick = [this] { showPresetMenu(); };
+    syncPresetButtonText();
 
     // Configuracion de perillas (-150 deg a +150 deg)
     const float startRad = juce::degreesToRadians (-150.0f);
@@ -358,6 +486,7 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
         addAndMakeVisible (slider);
     };
 
+    configureKnob (feedbackKnob);
     configureKnob (lowPassKnob);
     configureKnob (highPassKnob);
     configureKnob (bitsKnob);
@@ -365,6 +494,7 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
     configureKnob (crushKnob);
 
     auto& apvts = audioProcessor.getAPVTS();
+    feedbackAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "feedback", feedbackKnob);
     lowPassAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "lowpass",  lowPassKnob);
     highPassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "highpass", highPassKnob);
     bitsAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "bits",     bitsKnob);
@@ -380,13 +510,177 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
 InkrushAudioProcessorEditor::~InkrushAudioProcessorEditor()
 {
     stopTimer();
+    juce::PopupMenu::dismissAllActiveMenus();
+    if (activeAlertWindow != nullptr)
+    {
+        activeAlertWindow->setLookAndFeel (nullptr);
+        activeAlertWindow->exitModalState (0);
+    }
+
     prevPresetButton.setLookAndFeel (nullptr);
+    presetMenuButton.setLookAndFeel (nullptr);
     nextPresetButton.setLookAndFeel (nullptr);
+    feedbackKnob.setLookAndFeel (nullptr);
     lowPassKnob.setLookAndFeel (nullptr);
     highPassKnob.setLookAndFeel (nullptr);
     bitsKnob.setLookAndFeel (nullptr);
     mixKnob.setLookAndFeel (nullptr);
     crushKnob.setLookAndFeel (nullptr);
+}
+
+void InkrushAudioProcessorEditor::syncPresetButtonText()
+{
+    const juce::String name = audioProcessor.getActivePresetName();
+    if (presetMenuButton.getButtonText() != name)
+        presetMenuButton.setButtonText (name);
+}
+
+void InkrushAudioProcessorEditor::showPresetMenu()
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (knobLookAndFeel.get());
+
+    menu.addItem (1, "+ SAVE PRESET...");
+    menu.addSeparator();
+
+    // FACTORY Submenu
+    juce::PopupMenu factoryMenu;
+    const auto& factoryPresets = InkrushAudioProcessor::getPresets();
+    const int activeIdx = audioProcessor.getActivePresetIndex();
+    const bool hasActiveUserFile = audioProcessor.getActiveUserPresetFile().existsAsFile();
+
+    for (int i = 0; i < static_cast<int> (factoryPresets.size()); ++i)
+    {
+        const bool isTicked = (! hasActiveUserFile) && (activeIdx == i);
+        factoryMenu.addItem (100 + i, factoryPresets[static_cast<size_t> (i)].name, true, isTicked);
+    }
+    menu.addSubMenu ("FACTORY", factoryMenu);
+
+    // USER Submenu (Documents/Birchez/INKRUSH/Presets)
+    juce::PopupMenu userMenu;
+    const auto userFiles = audioProcessor.getUserPresetFiles();
+
+    if (userFiles.isEmpty())
+    {
+        userMenu.addItem (-1, "(Empty)", false, false);
+    }
+    else
+    {
+        const auto activeUserFile = audioProcessor.getActiveUserPresetFile();
+        for (int i = 0; i < userFiles.size(); ++i)
+        {
+            const auto& file = userFiles.getReference (i);
+            const bool isTicked = (file == activeUserFile);
+            userMenu.addItem (1000 + i, file.getFileNameWithoutExtension(), true, isTicked);
+        }
+
+        userMenu.addSeparator();
+
+        juce::PopupMenu deleteMenu;
+        for (int i = 0; i < userFiles.size(); ++i)
+            deleteMenu.addItem (2000 + i, userFiles.getReference (i).getFileNameWithoutExtension());
+
+        userMenu.addSubMenu ("DELETE PRESET", deleteMenu);
+    }
+
+    menu.addSubMenu ("USER", userMenu);
+
+    juce::Component::SafePointer<InkrushAudioProcessorEditor> safeThis (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetMenuButton),
+                        [safeThis, userFiles] (int result)
+                        {
+                            if (safeThis == nullptr || result == 0)
+                                return;
+
+                            if (result == 1)
+                            {
+                                safeThis->showSavePresetDialog();
+                            }
+                            else if (result >= 100 && result < 1000)
+                            {
+                                safeThis->audioProcessor.applyPreset (result - 100);
+                                safeThis->syncPresetButtonText();
+                            }
+                            else if (result >= 1000 && result < 2000)
+                            {
+                                const int idx = result - 1000;
+                                if (juce::isPositiveAndBelow (idx, userFiles.size()))
+                                {
+                                    safeThis->audioProcessor.loadUserPreset (userFiles.getReference (idx));
+                                    safeThis->syncPresetButtonText();
+                                }
+                            }
+                            else if (result >= 2000)
+                            {
+                                const int idx = result - 2000;
+                                if (juce::isPositiveAndBelow (idx, userFiles.size()))
+                                {
+                                    safeThis->audioProcessor.deleteUserPreset (userFiles.getReference (idx));
+                                    safeThis->syncPresetButtonText();
+                                }
+                            }
+                        });
+}
+
+void InkrushAudioProcessorEditor::showSavePresetDialog()
+{
+    if (activeAlertWindow != nullptr)
+    {
+        activeAlertWindow->setLookAndFeel (nullptr);
+        activeAlertWindow->exitModalState (0);
+    }
+
+    auto* alert = new juce::AlertWindow ("SAVE USER PRESET",
+                                         "Enter preset name:",
+                                         juce::MessageBoxIconType::NoIcon,
+                                         this);
+    activeAlertWindow = alert;
+
+    alert->setLookAndFeel (knobLookAndFeel.get());
+    alert->setColour (juce::AlertWindow::backgroundColourId, juce::Colours::white);
+    alert->setColour (juce::AlertWindow::textColourId,       juce::Colours::black);
+    alert->setColour (juce::AlertWindow::outlineColourId,    juce::Colours::black);
+
+    const juce::String currentName = audioProcessor.getActivePresetName();
+    const juce::String defaultName = (currentName == "PRESET" || currentName == "CUSTOM")
+        ? "MY INK PRESET"
+        : currentName;
+
+    alert->addTextEditor ("presetName", defaultName, "Preset Name:");
+    if (auto* editor = alert->getTextEditor ("presetName"))
+    {
+        editor->setColour (juce::TextEditor::backgroundColourId,      juce::Colours::white);
+        editor->setColour (juce::TextEditor::textColourId,            juce::Colours::black);
+        editor->setColour (juce::TextEditor::outlineColourId,         juce::Colours::black);
+        editor->setColour (juce::TextEditor::focusedOutlineColourId,  juce::Colours::black);
+        editor->setColour (juce::TextEditor::highlightColourId,       juce::Colours::black);
+        editor->setColour (juce::TextEditor::highlightedTextColourId, juce::Colours::white);
+        editor->setFont (makeStreetFont (15.0f));
+    }
+
+    alert->addButton ("SAVE", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    alert->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<InkrushAudioProcessorEditor> safeThis (this);
+    juce::Component::SafePointer<juce::AlertWindow> safeAlert (alert);
+
+    alert->enterModalState (true,
+                            juce::ModalCallbackFunction::create ([safeThis, safeAlert] (int result)
+                            {
+                                if (safeAlert != nullptr)
+                                    safeAlert->setLookAndFeel (nullptr);
+
+                                if (safeThis == nullptr)
+                                    return;
+
+                                if (result == 1 && safeAlert != nullptr)
+                                {
+                                    const juce::String name = safeAlert->getTextEditorContents ("presetName").trim();
+                                    if (name.isNotEmpty() && safeThis->audioProcessor.saveUserPreset (name))
+                                        safeThis->syncPresetButtonText();
+                                }
+                            }),
+                            true);
 }
 
 juce::Image InkrushAudioProcessorEditor::loadAssetImage (const juce::String& fileName) const
@@ -416,11 +710,11 @@ juce::Image InkrushAudioProcessorEditor::loadAssetImage (const juce::String& fil
     return {};
 }
 
-
 void InkrushAudioProcessorEditor::timerCallback()
 {
     inputMeter.setLevelDb  (audioProcessor.getInputLevelDb());
     outputMeter.setLevelDb (audioProcessor.getOutputLevelDb());
+    syncPresetButtonText();
 
     const float crushVal = audioProcessor.getAPVTS().getRawParameterValue ("crush")->load();
 
@@ -490,11 +784,14 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
         g.drawImage (creatureImg, creatureBounds, juce::RectanglePlacement::centred);
     }
 
-    // Etiquetas urbanas debajo de las perillas
-    drawStreetText (g, "LOW PASS",  { 742.0f, 122.0f, 100.0f, 24.0f }, 16.5f, juce::Justification::centred);
+    // Etiquetas urbanas debajo de las perillas superiores (FEEDBACK, LOW PASS, HIGH PASS)
+    drawStreetText (g, "FEEDBACK",  { 647.0f, 122.0f, 100.0f, 24.0f }, 16.5f, juce::Justification::centred);
+    drawStreetText (g, "LOW PASS",  { 744.0f, 122.0f, 100.0f, 24.0f }, 16.5f, juce::Justification::centred);
     drawStreetText (g, "HIGH PASS", { 842.0f, 122.0f, 100.0f, 24.0f }, 16.5f, juce::Justification::centred);
-    drawStreetText (g, "BITS",      { 220.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
-    drawStreetText (g, "MIX",       { 680.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
+
+    // Etiquetas BITS y MIX
+    drawStreetText (g, "BITS", { 220.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
+    drawStreetText (g, "MIX",  { 680.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
 
     // MIN   CRUSH   MAX debajo de la perilla principal (X=430, Y=510, 140x140)
     drawStreetText (g, "MIN",   { 386.0f, 648.0f, 56.0f, 24.0f }, 16.5f, juce::Justification::centred);
@@ -515,14 +812,14 @@ void InkrushAudioProcessorEditor::resized()
                  juce::roundToInt (static_cast<float> (h) * sy) };
     };
 
-    // Centro superior < PRESET > (X=390, Y=45)
-    prevPresetButton.setBounds (scaledBounds (390, 45, 36, 36));
-    presetLabel.setBounds      (scaledBounds (426, 45, 148, 36));
-    nextPresetButton.setBounds (scaledBounds (574, 45, 36, 36));
-    presetLabel.setFont        (makeStreetFont (24.0f * sy));
+    // Centro superior < PRESET > (centrado en X=500, Y=45)
+    prevPresetButton.setBounds (scaledBounds (370, 45, 36, 36));
+    presetMenuButton.setBounds (scaledBounds (406, 45, 188, 36));
+    nextPresetButton.setBounds (scaledBounds (594, 45, 36, 36));
 
-    // Esquina superior derecha: LOW PASS (X=760, Y=55, 64x64) y HIGH PASS (X=860, Y=55, 64x64)
-    lowPassKnob.setBounds  (scaledBounds (760, 55, 64, 64));
+    // Esquina superior derecha: FEEDBACK (X=665), LOW PASS (X=762), HIGH PASS (X=860), todos 64x64 en Y=55
+    feedbackKnob.setBounds (scaledBounds (665, 55, 64, 64));
+    lowPassKnob.setBounds  (scaledBounds (762, 55, 64, 64));
     highPassKnob.setBounds (scaledBounds (860, 55, 64, 64));
 
     // Medidores INT (X=80, Y=240) y OUT (X=900, Y=240) con meterHeight = 105px (32px header + 105px + 12px margen)

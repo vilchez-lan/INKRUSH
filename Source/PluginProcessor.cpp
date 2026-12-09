@@ -19,6 +19,7 @@ InkrushAudioProcessor::InkrushAudioProcessor()
 #endif
       apvts (*this, nullptr, "INKRUSH_PARAMS", createParameterLayout())
 {
+    getUserPresetsDirectory().createDirectory();
 }
 
 InkrushAudioProcessor::~InkrushAudioProcessor() = default;
@@ -57,50 +58,193 @@ juce::AudioProcessorValueTreeState::ParameterLayout InkrushAudioProcessor::creat
         juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
         0.0f));
 
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "feedback", 1 },
+        "FEEDBACK",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
+        0.0f));
+
     return { params.begin(), params.end() };
 }
 
 const std::vector<InkrushAudioProcessor::PresetData>& InkrushAudioProcessor::getPresets()
 {
     static const std::vector<PresetData> presets = {
-        { "CLEAN INK",       0.0f,  0.0f, 100.0f,  0.0f,  0.0f },
-        { "12-BIT SAMPLER", 28.0f, 48.0f, 100.0f, 18.0f,  5.0f },
-        { "LO-FI VOCAL",    22.0f, 42.0f,  85.0f, 25.0f, 12.0f },
-        { "NOISY 8-BIT",    52.0f, 68.0f, 100.0f, 15.0f,  8.0f },
-        { "INK OVERLOAD",   88.0f, 85.0f, 100.0f, 10.0f,  0.0f }
+        { "CLEAN INK",       0.0f,  0.0f, 100.0f,  0.0f,  0.0f,  0.0f },
+        { "12-BIT SAMPLER", 28.0f, 48.0f, 100.0f, 18.0f,  5.0f,  0.0f },
+        { "LO-FI VOCAL",    22.0f, 42.0f,  85.0f, 25.0f, 12.0f, 12.0f },
+        { "NOISY 8-BIT",    52.0f, 68.0f, 100.0f, 15.0f,  8.0f, 28.0f },
+        { "INK OVERLOAD",   88.0f, 85.0f, 100.0f, 10.0f,  0.0f, 58.0f }
     };
     return presets;
 }
 
+juce::File InkrushAudioProcessor::getUserPresetsDirectory() const
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+               .getChildFile ("Birchez/INKRUSH/Presets");
+}
+
+juce::Array<juce::File> InkrushAudioProcessor::getUserPresetFiles() const
+{
+    auto dir = getUserPresetsDirectory();
+    if (! dir.exists())
+        dir.createDirectory();
+
+    auto files = dir.findChildFiles (juce::File::findFiles, false, "*.xml");
+    files.sort();
+    return files;
+}
+
+bool InkrushAudioProcessor::saveUserPreset (const juce::String& name)
+{
+    const juce::String trimmed = name.trim();
+    if (trimmed.isEmpty())
+        return false;
+
+    auto dir = getUserPresetsDirectory();
+    if (! dir.exists() && ! dir.createDirectory())
+        return false;
+
+    const juce::String safeName = juce::File::createLegalFileName (trimmed).trim();
+    if (safeName.isEmpty())
+        return false;
+
+    const juce::File targetFile = dir.getChildFile (safeName + ".xml");
+    auto state = apvts.copyState();
+    std::unique_ptr<juce::XmlElement> xml (state.createXml());
+    if (xml == nullptr)
+        return false;
+
+    xml->setAttribute ("presetName", trimmed);
+
+    if (! xml->writeTo (targetFile))
+        return false;
+
+    const auto factoryCount = static_cast<int> (getPresets().size());
+    const auto userFiles = getUserPresetFiles();
+    const int userIdx = userFiles.indexOf (targetFile);
+
+    currentPresetIndex   = (userIdx >= 0) ? (factoryCount + userIdx) : -1;
+    activePresetName     = trimmed;
+    activeUserPresetFile = targetFile;
+    return true;
+}
+
+bool InkrushAudioProcessor::loadUserPreset (const juce::File& file)
+{
+    if (! file.existsAsFile())
+        return false;
+
+    std::unique_ptr<juce::XmlElement> xml (juce::XmlDocument::parse (file));
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return false;
+
+    const juce::String storedName = xml->getStringAttribute ("presetName", file.getFileNameWithoutExtension());
+    xml->removeAttribute ("presetName");
+
+    apvts.replaceState (juce::ValueTree::fromXml (*xml));
+
+    const auto factoryCount = static_cast<int> (getPresets().size());
+    const auto userFiles = getUserPresetFiles();
+    const int userIdx = userFiles.indexOf (file);
+
+    currentPresetIndex   = (userIdx >= 0) ? (factoryCount + userIdx) : -1;
+    activePresetName     = storedName.isNotEmpty() ? storedName : file.getFileNameWithoutExtension();
+    activeUserPresetFile = file;
+    return true;
+}
+
+bool InkrushAudioProcessor::deleteUserPreset (const juce::File& file)
+{
+    if (! file.existsAsFile())
+        return false;
+
+    const bool wasActive = (activeUserPresetFile == file);
+    if (! file.deleteFile())
+        return false;
+
+    if (wasActive)
+    {
+        currentPresetIndex   = -1;
+        activePresetName     = "CUSTOM";
+        activeUserPresetFile = juce::File();
+    }
+    else if (activeUserPresetFile.existsAsFile())
+    {
+        const auto factoryCount = static_cast<int> (getPresets().size());
+        const auto userFiles = getUserPresetFiles();
+        const int userIdx = userFiles.indexOf (activeUserPresetFile);
+        currentPresetIndex = (userIdx >= 0) ? (factoryCount + userIdx) : -1;
+    }
+
+    return true;
+}
+
 void InkrushAudioProcessor::applyPreset (int index)
 {
-    const auto& presets = getPresets();
-    const int count = static_cast<int> (presets.size());
-    if (count == 0) return;
+    const auto& factoryPresets = getPresets();
+    const int factoryCount = static_cast<int> (factoryPresets.size());
+    const auto userFiles = getUserPresetFiles();
+    const int totalCount = factoryCount + userFiles.size();
 
-    currentPresetIndex = ((index % count) + count) % count;
-    const auto& p = presets[static_cast<size_t> (currentPresetIndex)];
+    if (totalCount == 0)
+        return;
 
-    if (auto* param = apvts.getParameter ("crush"))
-        param->setValueNotifyingHost (param->convertTo0to1 (p.crush));
-    if (auto* param = apvts.getParameter ("bits"))
-        param->setValueNotifyingHost (param->convertTo0to1 (p.bits));
-    if (auto* param = apvts.getParameter ("mix"))
-        param->setValueNotifyingHost (param->convertTo0to1 (p.mix));
-    if (auto* param = apvts.getParameter ("lowpass"))
-        param->setValueNotifyingHost (param->convertTo0to1 (p.lowpass));
-    if (auto* param = apvts.getParameter ("highpass"))
-        param->setValueNotifyingHost (param->convertTo0to1 (p.highpass));
+    const int wrappedIndex = ((index % totalCount) + totalCount) % totalCount;
+
+    if (wrappedIndex < factoryCount)
+    {
+        currentPresetIndex   = wrappedIndex;
+        const auto& p        = factoryPresets[static_cast<size_t> (wrappedIndex)];
+        activePresetName     = p.name;
+        activeUserPresetFile = juce::File();
+
+        if (auto* param = apvts.getParameter ("crush"))
+            param->setValueNotifyingHost (param->convertTo0to1 (p.crush));
+        if (auto* param = apvts.getParameter ("bits"))
+            param->setValueNotifyingHost (param->convertTo0to1 (p.bits));
+        if (auto* param = apvts.getParameter ("mix"))
+            param->setValueNotifyingHost (param->convertTo0to1 (p.mix));
+        if (auto* param = apvts.getParameter ("lowpass"))
+            param->setValueNotifyingHost (param->convertTo0to1 (p.lowpass));
+        if (auto* param = apvts.getParameter ("highpass"))
+            param->setValueNotifyingHost (param->convertTo0to1 (p.highpass));
+        if (auto* param = apvts.getParameter ("feedback"))
+            param->setValueNotifyingHost (param->convertTo0to1 (p.feedback));
+    }
+    else
+    {
+        const int userIdx = wrappedIndex - factoryCount;
+        if (juce::isPositiveAndBelow (userIdx, userFiles.size()))
+            loadUserPreset (userFiles.getReference (userIdx));
+    }
+}
+
+void InkrushAudioProcessor::stepPreset (int delta)
+{
+    const int factoryCount = static_cast<int> (getPresets().size());
+    const int totalCount   = factoryCount + getUserPresetFiles().size();
+    if (totalCount == 0)
+        return;
+
+    if (currentPresetIndex < 0)
+    {
+        applyPreset (delta >= 0 ? 0 : (totalCount - 1));
+        return;
+    }
+
+    applyPreset (currentPresetIndex + delta);
 }
 
 const juce::String InkrushAudioProcessor::getName() const { return JucePlugin_Name; }
 bool InkrushAudioProcessor::acceptsMidi() const { return false; }
 bool InkrushAudioProcessor::producesMidi() const { return false; }
 bool InkrushAudioProcessor::isMidiEffect() const { return false; }
-double InkrushAudioProcessor::getTailLengthSeconds() const { return 0.0; }
+double InkrushAudioProcessor::getTailLengthSeconds() const { return 0.15; }
 
 int InkrushAudioProcessor::getNumPrograms() { return static_cast<int> (getPresets().size()); }
-int InkrushAudioProcessor::getCurrentProgram() { return currentPresetIndex; }
+int InkrushAudioProcessor::getCurrentProgram() { return juce::jmax (0, currentPresetIndex); }
 void InkrushAudioProcessor::setCurrentProgram (int index) { applyPreset (index); }
 const juce::String InkrushAudioProcessor::getProgramName (int index)
 {
@@ -130,6 +274,11 @@ void InkrushAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     ratePhases.assign     (static_cast<size_t> (numCh), 0.0f);
     dcPrevIn.assign       (static_cast<size_t> (numCh), 0.0f);
     dcPrevOut.assign      (static_cast<size_t> (numCh), 0.0f);
+
+    // Pre-allocate 30 ms circular delay buffer for Comb/Feedback resonator (zero allocations in processBlock)
+    feedbackBufferSize = std::max (64, static_cast<int> (std::ceil (currentSampleRate * 0.030)) + 4);
+    feedbackDelayBuffer.assign (static_cast<size_t> (numCh * feedbackBufferSize), 0.0f);
+    feedbackWriteIndex = 0;
 
     juce::dsp::ProcessSpec spec;
     spec.sampleRate       = currentSampleRate;
@@ -167,18 +316,21 @@ void InkrushAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     const float initMix      = apvts.getRawParameterValue ("mix")->load() / 100.0f;
     const float initLowPass  = apvts.getRawParameterValue ("lowpass")->load() / 100.0f;
     const float initHighPass = apvts.getRawParameterValue ("highpass")->load() / 100.0f;
+    const float initFeedback = apvts.getRawParameterValue ("feedback")->load() / 100.0f;
 
     crushSmooth.reset    (currentSampleRate, 0.020); // 20 ms
     bitsSmooth.reset     (currentSampleRate, 0.020); // 20 ms
     mixSmooth.reset      (currentSampleRate, 0.020); // 20 ms
     lowPassSmooth.reset  (currentSampleRate, 0.020); // 20 ms
     highPassSmooth.reset (currentSampleRate, 0.020); // 20 ms
+    feedbackSmooth.reset (currentSampleRate, 0.020); // 20 ms
 
     crushSmooth.setCurrentAndTargetValue    (initCrush);
     bitsSmooth.setCurrentAndTargetValue     (initBits);
     mixSmooth.setCurrentAndTargetValue      (initMix);
     lowPassSmooth.setCurrentAndTargetValue  (initLowPass);
     highPassSmooth.setCurrentAndTargetValue (initHighPass);
+    feedbackSmooth.setCurrentAndTargetValue (initFeedback);
 
     smoothedInDb  = -24.0f;
     smoothedOutDb = -24.0f;
@@ -234,12 +386,14 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     const float mixTarget      = apvts.getRawParameterValue ("mix")->load() / 100.0f;
     const float lowPassTarget  = apvts.getRawParameterValue ("lowpass")->load() / 100.0f;
     const float highPassTarget = apvts.getRawParameterValue ("highpass")->load() / 100.0f;
+    const float feedbackTarget = apvts.getRawParameterValue ("feedback")->load() / 100.0f;
 
     crushSmooth.setTargetValue    (crushTarget);
     bitsSmooth.setTargetValue     (bitsTarget);
     mixSmooth.setTargetValue      (mixTarget);
     lowPassSmooth.setTargetValue  (lowPassTarget);
     highPassSmooth.setTargetValue (highPassTarget);
+    feedbackSmooth.setTargetValue (feedbackTarget);
 
     const int channelsToProcess = std::min (totalNumOutputChannels, static_cast<int> (holdSamples.size()));
     const float maxSafeCutoff   = static_cast<float> (currentSampleRate * 0.46);
@@ -252,6 +406,7 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         const float mix        = mixSmooth.getNextValue();
         const float lpAmount   = lowPassSmooth.getNextValue();  // 0.0 = 20kHz, 1.0 = 250Hz
         const float hpAmount   = highPassSmooth.getNextValue(); // 0.0 = 20Hz, 1.0 = 4500Hz
+        const float fbAmount   = feedbackSmooth.getNextValue(); // 0.0 = off, 1.0 = 0.82 comb resonator
 
         // Frecuencia de muestreo objetivo (48000 Hz -> 800 Hz exponencial)
         const float clampedCrush     = juce::jlimit (0.0f, 1.0f, crush);
@@ -277,6 +432,15 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         const float drive    = 1.0f + std::pow (clampedCrush, 1.55f) * 8.5f;
         const float normGain = 1.0f / std::max (0.50f, std::tanh (drive * 0.50f));
         const float foldMix  = juce::jlimit (0.0f, 1.0f, (clampedCrush - 0.50f) * 1.15f);
+
+        // Parametros de Comb/Feedback Resonator (~12 ms modulado sutilmente por crush, ganancia 0.0 -> 0.82)
+        const float clampedFeedback = juce::jlimit (0.0f, 1.0f, fbAmount);
+        const float fbGain          = clampedFeedback * 0.82f;
+        const float delayMs         = 12.0f - clampedCrush * 4.2f;
+        const float delaySamples    = (feedbackBufferSize > 2)
+            ? juce::jlimit (1.0f, static_cast<float> (feedbackBufferSize - 2),
+                            delayMs * 0.001f * static_cast<float> (currentSampleRate))
+            : 1.0f;
 
         // Filtros Low-Pass (20000 Hz -> 250 Hz) y High-Pass (20 Hz -> 4500 Hz) de 12 dB/oct
         const float userLpCutoff = juce::jmin (maxUserCutoff,
@@ -358,10 +522,35 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             dcPrevIn[idx]  = dacOut;
             dcPrevOut[idx] = dcOut;
 
-            // Etapa E: Mix Dry/Wet + Filtros Low-Pass y High-Pass de 12 dB/oct
-            const float wet   = (clampedCrush <= 0.002f && clampedBits <= 0.002f)
+            // Etapa E: Stereo Feedback / Comb Resonator (~12 ms, tanh-saturated loop)
+            float combOut = dcOut;
+            if (feedbackBufferSize > 2)
+            {
+                float* chBuf = feedbackDelayBuffer.data() + idx * static_cast<size_t> (feedbackBufferSize);
+                float readPos = static_cast<float> (feedbackWriteIndex) - delaySamples;
+                if (readPos < 0.0f)
+                    readPos += static_cast<float> (feedbackBufferSize);
+
+                const int idx0 = static_cast<int> (readPos) % feedbackBufferSize;
+                const int idx1 = (idx0 + 1) % feedbackBufferSize;
+                const float frac = readPos - std::floor (readPos);
+                const float delayed = chBuf[idx0] + (chBuf[idx1] - chBuf[idx0]) * frac;
+
+                const float fbSample = std::tanh (dcOut + delayed * fbGain);
+                chBuf[feedbackWriteIndex] = (clampedFeedback > 0.001f) ? fbSample : 0.0f;
+
+                if (clampedFeedback > 0.001f)
+                {
+                    const float fbBlend = juce::jlimit (0.0f, 1.0f, clampedFeedback * 8.0f);
+                    combOut = dcOut * (1.0f - fbBlend) + fbSample * fbBlend;
+                }
+            }
+
+            // Etapa F: Mix Dry/Wet + Filtros Low-Pass y High-Pass de 12 dB/oct
+            const bool isDryClean = (clampedCrush <= 0.002f && clampedBits <= 0.002f && clampedFeedback <= 0.001f);
+            const float wet   = isDryClean
                 ? dry
-                : (std::tanh (dcOut * 1.04f) / std::tanh (1.04f));
+                : (std::tanh (combOut * 1.04f) / std::tanh (1.04f));
             const float mixed = dry * (1.0f - mix) + wet * mix;
 
             float lpSignal = userLowPassFilter.processSample (ch, mixed);
@@ -374,6 +563,9 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
             channelData[sample] = hpSignal;
         }
+
+        if (feedbackBufferSize > 2)
+            feedbackWriteIndex = (feedbackWriteIndex + 1) % feedbackBufferSize;
     }
 
     // 2. Measure Output Peak for OUT meter (-24 dB to 0 dB)
@@ -399,14 +591,25 @@ void InkrushAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
-    copyXmlToBinary (*xml, destData);
+    if (xml != nullptr)
+    {
+        xml->setAttribute ("activePresetName", activePresetName);
+        xml->setAttribute ("currentPresetIndex", currentPresetIndex);
+        copyXmlToBinary (*xml, destData);
+    }
 }
 
 void InkrushAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xmlState (getXmlFromBinary (data, sizeInBytes));
     if (xmlState != nullptr && xmlState->hasTagName (apvts.state.getType()))
+    {
+        activePresetName   = xmlState->getStringAttribute ("activePresetName", "PRESET");
+        currentPresetIndex = xmlState->getIntAttribute ("currentPresetIndex", -1);
+        xmlState->removeAttribute ("activePresetName");
+        xmlState->removeAttribute ("currentPresetIndex");
         apvts.replaceState (juce::ValueTree::fromXml (*xmlState));
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

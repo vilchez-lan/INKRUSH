@@ -51,11 +51,22 @@ public:
         float mix;
         float lowpass;
         float highpass;
+        float feedback;
     };
 
     static const std::vector<PresetData>& getPresets();
     void applyPreset (int index);
+    void stepPreset (int delta);
     int getActivePresetIndex() const noexcept { return currentPresetIndex; }
+    juce::String getActivePresetName() const { return activePresetName; }
+    juce::File getActiveUserPresetFile() const { return activeUserPresetFile; }
+
+    // User Preset Management (Documents/Birchez/INKRUSH/Presets)
+    juce::File getUserPresetsDirectory() const;
+    juce::Array<juce::File> getUserPresetFiles() const;
+    bool saveUserPreset (const juce::String& name);
+    bool loadUserPreset (const juce::File& file);
+    bool deleteUserPreset (const juce::File& file);
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -77,6 +88,11 @@ private:
     std::vector<float> dcPrevIn;
     std::vector<float> dcPrevOut;
 
+    // Pre-allocated stereo circular delay buffer for real-time safe Comb/Feedback Resonator
+    std::vector<float> feedbackDelayBuffer;
+    int feedbackBufferSize = 0;
+    int feedbackWriteIndex = 0;
+
     juce::dsp::StateVariableTPTFilter<float> adcAntiAliasFilter;
     juce::dsp::StateVariableTPTFilter<float> dacReconstructionFilter;
     juce::dsp::StateVariableTPTFilter<float> userLowPassFilter;
@@ -87,9 +103,12 @@ private:
     juce::SmoothedValue<float> mixSmooth      { 1.0f };
     juce::SmoothedValue<float> lowPassSmooth  { 0.0f };
     juce::SmoothedValue<float> highPassSmooth { 0.0f };
+    juce::SmoothedValue<float> feedbackSmooth { 0.0f };
 
     std::uint32_t ditherSeed = 0x13579BDFu;
-    int currentPresetIndex = 0;
+    int currentPresetIndex = -1;
+    juce::String activePresetName { "PRESET" };
+    juce::File activeUserPresetFile;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InkrushAudioProcessor)
 };
