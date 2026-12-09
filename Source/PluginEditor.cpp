@@ -359,6 +359,160 @@ void InkLevelMeter::paint (juce::Graphics& g)
 }
 
 //==============================================================================
+InkAboutOverlay::InkAboutOverlay (juce::LookAndFeel* lookAndFeel)
+{
+    setInterceptsMouseClicks (true, true);
+    setWantsKeyboardFocus (true);
+
+    closeButton.setLookAndFeel (lookAndFeel);
+    closeButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    closeButton.onClick = [this] { setVisible (false); };
+    addAndMakeVisible (closeButton);
+}
+
+InkAboutOverlay::~InkAboutOverlay()
+{
+    closeButton.setLookAndFeel (nullptr);
+}
+
+void InkAboutOverlay::paint (juce::Graphics& g)
+{
+    // Fondo semitransparente oscuro detras del modal
+    g.fillAll (juce::Colour::fromRGBA (0, 0, 0, 130));
+
+    const float sx = static_cast<float> (getWidth())  / static_cast<float> (baseWidth);
+    const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
+    g.addTransform (juce::AffineTransform::scale (sx, sy));
+
+    // Tarjeta blanca centrada con borde negro fino redondeado de 3.0f px
+    const juce::Rectangle<float> cardBounds (110.0f, 80.0f, 780.0f, 540.0f);
+    g.setColour (juce::Colours::white);
+    g.fillRoundedRectangle (cardBounds, 18.0f);
+
+    g.setColour (juce::Colours::black);
+    g.drawRoundedRectangle (cardBounds, 18.0f, 3.0f);
+
+    const float contentX = cardBounds.getX() + 28.0f;
+    const float contentW = cardBounds.getWidth() - 56.0f;
+
+    // Titulo del modal
+    g.setFont (makeStreetFont (19.5f));
+    g.drawFittedText (juce::String::fromUTF8 ("INKRUSH v1.0.0 \xe2\x80\x94 CREATED BY BIRCHEZ"),
+                      static_cast<int> (contentX), 96, static_cast<int> (contentW - 205.0f), 32,
+                      juce::Justification::centredLeft, 1);
+
+    // Linea divisoria superior
+    g.fillRect (contentX, 138.0f, contentW, 2.0f);
+
+    auto drawSectionHeader = [&] (const juce::String& title, float y) -> float
+    {
+        g.setColour (juce::Colours::black);
+        g.setFont (makeStreetFont (15.0f));
+        g.drawText (title,
+                    juce::Rectangle<float> (contentX, y, contentW, 22.0f),
+                    juce::Justification::centredLeft, false);
+        return y + 25.0f;
+    };
+
+    auto drawBodyParagraph = [&] (const juce::String& boldPrefix,
+                                  const juce::String& body,
+                                  float y,
+                                  float fontSize) -> float
+    {
+        juce::AttributedString attr;
+        attr.setWordWrap (juce::AttributedString::WordWrap::byWord);
+        attr.setLineSpacing (1.18f);
+
+        const juce::Font boldFont (juce::FontOptions (fontSize, juce::Font::bold));
+        const juce::Font regularFont (juce::FontOptions (fontSize, juce::Font::plain));
+
+        if (boldPrefix.isNotEmpty())
+            attr.append (boldPrefix, boldFont, juce::Colours::black);
+
+        attr.append (body, regularFont, juce::Colours::black);
+
+        juce::TextLayout layout;
+        layout.createLayout (attr, contentW);
+        layout.draw (g, juce::Rectangle<float> (contentX, y, contentW, layout.getHeight() + 4.0f));
+        return y + layout.getHeight() + 7.0f;
+    };
+
+    float cursorY = 150.0f;
+
+    // Seccion 1: Autoria / Authorship
+    cursorY = drawSectionHeader (juce::String::fromUTF8 ("AUTOR" "\xc3\x8d" "A / AUTHORSHIP"), cursorY);
+    cursorY = drawBodyParagraph (
+        "ES: ",
+        juce::String::fromUTF8 ("Plugin creado, dise" "\xc3\xb1" "ado y desarrollado originalmente por Birchez \xc2\xa9 2026. Todos los derechos reservados."),
+        cursorY, 13.5f);
+    cursorY = drawBodyParagraph (
+        "EN: ",
+        juce::String::fromUTF8 ("Plugin originally created, designed, and developed by Birchez \xc2\xa9 2026. All rights reserved."),
+        cursorY, 13.5f);
+
+    // Separador sutil
+    cursorY += 3.0f;
+    g.setColour (juce::Colour::fromRGBA (0, 0, 0, 55));
+    g.fillRect (contentX, cursorY, contentW, 1.0f);
+    cursorY += 10.0f;
+
+    // Seccion 2: Terminos y Condiciones / Terms & Conditions
+    cursorY = drawSectionHeader (juce::String::fromUTF8 ("T" "\xc3\x89" "RMINOS Y CONDICIONES / TERMS & CONDITIONS"), cursorY);
+
+    cursorY = drawBodyParagraph (
+        "1. Licencia de Uso / License: ",
+        juce::String::fromUTF8 ("Permitido su uso libre en producciones musicales y proyectos de audio comerciales o personales sin regal" "\xc3\xad" "as adicionales. / Free to use in personal and commercial music productions without additional royalties."),
+        cursorY, 12.8f);
+
+    cursorY = drawBodyParagraph (
+        "2. Propiedad Intelectual / Intellectual Property: ",
+        juce::String::fromUTF8 ("El arte, dise" "\xc3\xb1" "o visual, logotipo, c" "\xc3\xb3" "digo fuente y marca INKRUSH son propiedad exclusiva de Birchez. / Artwork, visual design, logo, source code, and the INKRUSH brand are the exclusive property of Birchez."),
+        cursorY, 12.8f);
+
+    cursorY = drawBodyParagraph (
+        "3. Restricciones / Restrictions: ",
+        juce::String::fromUTF8 ("Prohibida su reventa, distribuci" "\xc3\xb3" "n no autorizada, alquiler o ingenier" "\xc3\xad" "a inversa. / Resale, unauthorized distribution, rental, or reverse engineering is strictly prohibited."),
+        cursorY, 12.8f);
+
+    drawBodyParagraph (
+        juce::String::fromUTF8 ("4. Garant" "\xc3\xad" "a / Warranty: "),
+        juce::String::fromUTF8 ("Entregado \"tal cual\", sin garant" "\xc3\xad" "as impl" "\xc3\xad" "citas. / Provided \"as is\", without implied warranties."),
+        cursorY, 12.8f);
+}
+
+void InkAboutOverlay::resized()
+{
+    const float sx = static_cast<float> (getWidth())  / static_cast<float> (baseWidth);
+    const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
+
+    closeButton.setBounds (juce::roundToInt (674.0f * sx),
+                           juce::roundToInt (96.0f  * sy),
+                           juce::roundToInt (188.0f * sx),
+                           juce::roundToInt (32.0f  * sy));
+}
+
+void InkAboutOverlay::mouseUp (const juce::MouseEvent& event)
+{
+    const float sx = static_cast<float> (getWidth())  / static_cast<float> (baseWidth);
+    const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
+    const juce::Rectangle<float> cardBounds (110.0f * sx, 80.0f * sy, 780.0f * sx, 540.0f * sy);
+
+    if (! cardBounds.contains (event.position))
+        setVisible (false);
+}
+
+bool InkAboutOverlay::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::escapeKey)
+    {
+        setVisible (false);
+        return true;
+    }
+
+    return false;
+}
+
+//==============================================================================
 InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
@@ -392,6 +546,11 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
         btn.setLookAndFeel (knobLookAndFeel.get());
         addAndMakeVisible (btn);
     };
+
+    setupHeaderBtn (logoInfoButton);
+    logoInfoButton.setButtonText ({});
+    logoInfoButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    logoInfoButton.onClick = [this] { showAboutModal(); };
 
     setupHeaderBtn (prevPresetButton);
     setupHeaderBtn (presetMenuButton);
@@ -443,6 +602,9 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
     addAndMakeVisible (inputMeter);
     addAndMakeVisible (outputMeter);
 
+    aboutOverlay = std::make_unique<InkAboutOverlay> (knobLookAndFeel.get());
+    addChildComponent (*aboutOverlay);
+
     startTimerHz (60);
 }
 
@@ -456,6 +618,8 @@ InkrushAudioProcessorEditor::~InkrushAudioProcessorEditor()
         activeAlertWindow->exitModalState (0);
     }
 
+    aboutOverlay.reset();
+    logoInfoButton.setLookAndFeel (nullptr);
     prevPresetButton.setLookAndFeel (nullptr);
     presetMenuButton.setLookAndFeel (nullptr);
     nextPresetButton.setLookAndFeel (nullptr);
@@ -465,6 +629,17 @@ InkrushAudioProcessorEditor::~InkrushAudioProcessorEditor()
     bitsKnob.setLookAndFeel (nullptr);
     mixKnob.setLookAndFeel (nullptr);
     crushKnob.setLookAndFeel (nullptr);
+}
+
+void InkrushAudioProcessorEditor::showAboutModal()
+{
+    if (aboutOverlay != nullptr)
+    {
+        aboutOverlay->setBounds (getLocalBounds());
+        aboutOverlay->setVisible (true);
+        aboutOverlay->toFront (true);
+        aboutOverlay->grabKeyboardFocus();
+    }
 }
 
 void InkrushAudioProcessorEditor::syncPresetButtonText()
@@ -721,14 +896,23 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
         }
     }
 
-    // Logotipo personalizado LOGOINKRUSH.png en la esquina superior izquierda
+    // Logotipo personalizado LOGOINKRUSH.png agrandado en la esquina superior izquierda + icono discreto (i)
     if (logoImage.isValid())
     {
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.setOpacity (1.0f);
         g.drawImage (logoImage,
-                     juce::Rectangle<float> (28.0f, 15.0f, 250.0f, 95.0f),
+                     juce::Rectangle<float> (24.0f, 12.0f, 330.0f, 130.0f),
                      juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
+    }
+
+    // Icono discreto (i) en tinta negra junto al logo
+    {
+        const juce::Rectangle<float> infoCircle (350.0f, 54.0f, 17.0f, 17.0f);
+        g.setColour (juce::Colours::black);
+        g.drawEllipse (infoCircle, 1.5f);
+        g.setFont (makeStreetFont (12.0f));
+        g.drawText ("i", infoCircle, juce::Justification::centred, false);
     }
 
     // Criatura central 100% estatica y con opacidad solida 1.0f (X=317.5, Y=92, 365x365)
@@ -768,6 +952,9 @@ void InkrushAudioProcessorEditor::resized()
                  juce::roundToInt (static_cast<float> (h) * sy) };
     };
 
+    // Zona interactiva sobre el logo e icono (i)
+    logoInfoButton.setBounds (scaledBounds (24, 12, 344, 130));
+
     // Centro superior < PRESET > (centrado en X=500, Y=45)
     prevPresetButton.setBounds (scaledBounds (370, 45, 36, 36));
     presetMenuButton.setBounds (scaledBounds (406, 45, 188, 36));
@@ -788,4 +975,7 @@ void InkrushAudioProcessorEditor::resized()
 
     // Perilla principal CRUSH (X=430, Y=510, 140x140)
     crushKnob.setBounds (scaledBounds (430, 510, 140, 140));
+
+    if (aboutOverlay != nullptr)
+        aboutOverlay->setBounds (getLocalBounds());
 }

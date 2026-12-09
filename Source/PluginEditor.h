@@ -76,6 +76,24 @@ private:
     float levelDb = -24.0f;
 };
 
+class InkAboutOverlay : public juce::Component
+{
+public:
+    explicit InkAboutOverlay (juce::LookAndFeel* lookAndFeel);
+    ~InkAboutOverlay() override;
+
+    void paint (juce::Graphics& g) override;
+    void resized() override;
+    void mouseUp (const juce::MouseEvent& event) override;
+    bool keyPressed (const juce::KeyPress& key) override;
+
+private:
+    static constexpr int baseWidth  = 1000;
+    static constexpr int baseHeight = 700;
+
+    juce::TextButton closeButton { "[ X ] CLOSE / CERRAR" };
+};
+
 class InkrushAudioProcessorEditor : public juce::AudioProcessorEditor,
                                     private juce::Timer
 {
@@ -93,6 +111,7 @@ private:
     void timerCallback() override;
     void showPresetMenu();
     void showSavePresetDialog();
+    void showAboutModal();
     void syncPresetButtonText();
     juce::Image loadAssetImage (const juce::String& fileName) const;
 
@@ -107,6 +126,9 @@ private:
     juce::Image perillaImg;
 
     std::unique_ptr<InkrushKnobLookAndFeel> knobLookAndFeel;
+
+    // Logo & Info Modal Hotspot
+    juce::TextButton logoInfoButton;
 
     // Preset selector: < PRESET >
     juce::TextButton prevPresetButton { "<" };
@@ -132,6 +154,9 @@ private:
     // Meters (INT & OUT)
     InkLevelMeter inputMeter  { InkLevelMeter::Side::LeftInput };
     InkLevelMeter outputMeter { InkLevelMeter::Side::RightOutput };
+
+    // Bilingual Authorship & Terms Modal Overlay
+    std::unique_ptr<InkAboutOverlay> aboutOverlay;
 
     // Solid 2D comic-style creature phase index (0..3)
     int currentPhase = 0;
