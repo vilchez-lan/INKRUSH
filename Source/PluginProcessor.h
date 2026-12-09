@@ -72,12 +72,13 @@ private:
     float smoothedOutDb = -24.0f;
 
     std::vector<float> holdSamples;
-    std::vector<float> prevHoldSamples;
+    std::vector<float> prevAdcSamples;
     std::vector<float> ratePhases;
-    std::vector<float> lpStates;
     std::vector<float> dcPrevIn;
     std::vector<float> dcPrevOut;
 
+    juce::dsp::StateVariableTPTFilter<float> adcAntiAliasFilter;
+    juce::dsp::StateVariableTPTFilter<float> dacReconstructionFilter;
     juce::dsp::StateVariableTPTFilter<float> userLowPassFilter;
     juce::dsp::StateVariableTPTFilter<float> userHighPassFilter;
 

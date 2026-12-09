@@ -63,10 +63,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout InkrushAudioProcessor::creat
 const std::vector<InkrushAudioProcessor::PresetData>& InkrushAudioProcessor::getPresets()
 {
     static const std::vector<PresetData> presets = {
-        { "CLEAN INK",    15.0f,  0.0f,  85.0f,  0.0f,  0.0f },
-        { "STREET GRIN",  40.0f, 45.0f, 100.0f, 10.0f,  0.0f },
-        { "MANIC SHRED",  70.0f, 65.0f, 100.0f, 20.0f, 15.0f },
-        { "INK OVERLOAD", 95.0f, 85.0f, 100.0f, 30.0f, 25.0f }
+        { "CLEAN INK",       0.0f,  0.0f, 100.0f,  0.0f,  0.0f },
+        { "12-BIT SAMPLER", 28.0f, 48.0f, 100.0f, 18.0f,  5.0f },
+        { "LO-FI VOCAL",    22.0f, 42.0f,  85.0f, 25.0f, 12.0f },
+        { "NOISY 8-BIT",    52.0f, 68.0f, 100.0f, 15.0f,  8.0f },
+        { "INK OVERLOAD",   88.0f, 85.0f, 100.0f, 10.0f,  0.0f }
     };
     return presets;
 }
@@ -124,17 +125,30 @@ void InkrushAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     currentSampleRate = (sampleRate > 0.0) ? sampleRate : 44100.0;
 
     const int numCh = std::max (2, getTotalNumOutputChannels());
-    holdSamples.assign     (static_cast<size_t> (numCh), 0.0f);
-    prevHoldSamples.assign (static_cast<size_t> (numCh), 0.0f);
-    ratePhases.assign      (static_cast<size_t> (numCh), 0.0f);
-    lpStates.assign        (static_cast<size_t> (numCh), 0.0f);
-    dcPrevIn.assign        (static_cast<size_t> (numCh), 0.0f);
-    dcPrevOut.assign       (static_cast<size_t> (numCh), 0.0f);
+    holdSamples.assign    (static_cast<size_t> (numCh), 0.0f);
+    prevAdcSamples.assign (static_cast<size_t> (numCh), 0.0f);
+    ratePhases.assign     (static_cast<size_t> (numCh), 0.0f);
+    dcPrevIn.assign       (static_cast<size_t> (numCh), 0.0f);
+    dcPrevOut.assign      (static_cast<size_t> (numCh), 0.0f);
 
     juce::dsp::ProcessSpec spec;
     spec.sampleRate       = currentSampleRate;
     spec.maximumBlockSize = static_cast<juce::uint32> (std::max (1, samplesPerBlock));
     spec.numChannels      = static_cast<juce::uint32> (numCh);
+
+    const float maxSafeCutoff = static_cast<float> (currentSampleRate * 0.46);
+
+    adcAntiAliasFilter.prepare (spec);
+    adcAntiAliasFilter.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+    adcAntiAliasFilter.setResonance (0.70710678f);
+    adcAntiAliasFilter.setCutoffFrequency (maxSafeCutoff);
+    adcAntiAliasFilter.reset();
+
+    dacReconstructionFilter.prepare (spec);
+    dacReconstructionFilter.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+    dacReconstructionFilter.setResonance (0.68f);
+    dacReconstructionFilter.setCutoffFrequency (maxSafeCutoff);
+    dacReconstructionFilter.reset();
 
     userLowPassFilter.prepare (spec);
     userLowPassFilter.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
@@ -228,41 +242,49 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     highPassSmooth.setTargetValue (highPassTarget);
 
     const int channelsToProcess = std::min (totalNumOutputChannels, static_cast<int> (holdSamples.size()));
-    const float maxSafeCutoff   = static_cast<float> (currentSampleRate * 0.48);
+    const float maxSafeCutoff   = static_cast<float> (currentSampleRate * 0.46);
+    const float maxUserCutoff   = static_cast<float> (currentSampleRate * 0.48);
 
     for (int sample = 0; sample < numSamples; ++sample)
     {
-        const float crush      = crushSmooth.getNextValue();
-        const float bitsAmount = bitsSmooth.getNextValue();     // 0.0 = 24-bit limpio, 1.0 = 1-bit max
+        const float crush      = crushSmooth.getNextValue();    // 0.0 = 48kHz limpio, 1.0 = 800Hz destructivo
+        const float bitsAmount = bitsSmooth.getNextValue();     // 0.0 = 24-bit limpio, 1.0 = 2-bit max
         const float mix        = mixSmooth.getNextValue();
         const float lpAmount   = lowPassSmooth.getNextValue();  // 0.0 = 20kHz, 1.0 = 250Hz
         const float hpAmount   = highPassSmooth.getNextValue(); // 0.0 = 20Hz, 1.0 = 4500Hz
 
-        const float drive     = 1.0f + std::pow (crush, 1.45f) * 14.0f;
-        const float foldMix   = juce::jlimit (0.0f, 1.0f, (crush - 0.40f) * 1.35f);
-        const float rateStep  = juce::jmax (0.045f, 1.0f - std::pow (crush, 1.75f) * 0.88f);
+        // Frecuencia de muestreo objetivo (48000 Hz -> 800 Hz exponencial)
+        const float clampedCrush     = juce::jlimit (0.0f, 1.0f, crush);
+        const float targetSampleRate = 48000.0f * std::pow (800.0f / 48000.0f, clampedCrush);
+        const float rateStep         = (clampedCrush <= 0.002f)
+            ? 1.0f
+            : juce::jlimit (0.004f, 1.0f, targetSampleRate / static_cast<float> (currentSampleRate));
 
-        // Curva musical de 24-bit (0%) hasta 1-bit (100%)
-        const float effectiveBits = 24.0f * std::pow (1.0f / 24.0f, juce::jlimit (0.0f, 1.0f, bitsAmount));
-        const float quantStep     = std::pow (2.0f, juce::jlimit (1.0f, 24.0f, effectiveBits) - 1.0f);
+        // 1) ADC Anti-Aliasing Filter (corte = targetSampleRate * 0.45f)
+        const float adcCutoff = juce::jlimit (360.0f, maxSafeCutoff, targetSampleRate * 0.45f);
+        adcAntiAliasFilter.setCutoffFrequency (adcCutoff);
 
-        // Filtro One-Pole Low-Pass dinamico post-crusher segun la frecuencia de muestreo efectiva
-        const double effectiveSr = currentSampleRate * static_cast<double> (rateStep);
-        const float lpCutoffHz   = juce::jlimit (950.0f,
-                                                 static_cast<float> (currentSampleRate * 0.45),
-                                                 static_cast<float> (effectiveSr * 0.42 + 1200.0));
-        const float lpCoeff      = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * lpCutoffHz
-                                                    / static_cast<float> (currentSampleRate));
+        // 2) DAC Reconstruction Filter (suaviza escalones de S&H y bits para un tono grueso y redondo)
+        const float dacCutoff = juce::jlimit (420.0f, maxSafeCutoff, targetSampleRate * 0.48f);
+        dacReconstructionFilter.setCutoffFrequency (dacCutoff);
+
+        // 3) Curva musical de bits (24-bit a 0% -> ~12-bit a 48% -> ~8-bit a 68% -> 2-bit a 100%)
+        const float clampedBits   = juce::jlimit (0.0f, 1.0f, bitsAmount);
+        const float effectiveBits = 24.0f - std::pow (clampedBits, 0.88f) * 22.0f;
+        const float quantStep     = std::pow (2.0f, juce::jlimit (2.0f, 24.0f, effectiveBits) - 1.0f);
+
+        // Caracter calido de saturacion vintage del sampler (progresivo segun crush)
+        const float drive    = 1.0f + std::pow (clampedCrush, 1.55f) * 8.5f;
+        const float normGain = 1.0f / std::max (0.50f, std::tanh (drive * 0.50f));
+        const float foldMix  = juce::jlimit (0.0f, 1.0f, (clampedCrush - 0.50f) * 1.15f);
 
         // Filtros Low-Pass (20000 Hz -> 250 Hz) y High-Pass (20 Hz -> 4500 Hz) de 12 dB/oct
-        const float userLpCutoff = juce::jmin (maxSafeCutoff,
+        const float userLpCutoff = juce::jmin (maxUserCutoff,
                                                20000.0f * std::pow (250.0f / 20000.0f, juce::jlimit (0.0f, 1.0f, lpAmount)));
-        const float userHpCutoff = juce::jmin (maxSafeCutoff,
+        const float userHpCutoff = juce::jmin (maxUserCutoff,
                                                20.0f * std::pow (4500.0f / 20.0f, juce::jlimit (0.0f, 1.0f, hpAmount)));
         userLowPassFilter.setCutoffFrequency  (userLpCutoff);
         userHighPassFilter.setCutoffFrequency (userHpCutoff);
-
-        const float normGain = 1.0f / std::max (0.48f, std::tanh (drive * 0.48f));
 
         for (int ch = 0; ch < channelsToProcess; ++ch)
         {
@@ -270,55 +292,76 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
             const float dry   = channelData[sample];
             const size_t idx  = static_cast<size_t> (ch);
 
-            // Downsampler: Sample & Hold combinado con interpolacion lineal suave
-            ratePhases[idx] += rateStep;
-            if (ratePhases[idx] >= 1.0f)
+            // Etapa A: ADC Anti-Aliasing Filter previo al Sample & Hold
+            float adcOut = adcAntiAliasFilter.processSample (ch, dry);
+            if (clampedCrush <= 0.002f)
+                adcOut = dry;
+
+            // Etapa B: Sample & Hold fraccional de precision
+            float downsampled = adcOut;
+            if (rateStep < 0.9999f)
             {
-                ratePhases[idx]     -= 1.0f;
-                prevHoldSamples[idx] = holdSamples[idx];
-                holdSamples[idx]     = dry;
+                ratePhases[idx] += rateStep;
+                if (ratePhases[idx] >= 1.0f)
+                {
+                    ratePhases[idx] -= 1.0f;
+                    const float overshoot = juce::jlimit (0.0f, 1.0f, ratePhases[idx] / juce::jmax (1e-5f, rateStep));
+                    holdSamples[idx] = adcOut + (prevAdcSamples[idx] - adcOut) * overshoot;
+                }
+                downsampled = holdSamples[idx];
+            }
+            else
+            {
+                ratePhases[idx]  = 0.0f;
+                holdSamples[idx] = adcOut;
+            }
+            prevAdcSamples[idx] = adcOut;
+
+            // Saturacion armonica calida del sampler + wavefolder sutil en extremos de crush
+            float signal = downsampled;
+            if (clampedCrush > 0.002f)
+            {
+                const float bias = 0.06f * clampedCrush;
+                float sat = (std::tanh (downsampled * drive + bias) - std::tanh (bias)) * normGain;
+
+                if (foldMix > 0.001f)
+                {
+                    const float folded = std::sin (downsampled * (2.0f + drive * 0.38f));
+                    sat = sat * (1.0f - foldMix * 0.42f) + folded * (foldMix * 0.45f);
+                }
+
+                const float satBlend = juce::jlimit (0.0f, 1.0f, clampedCrush * 8.0f);
+                signal = downsampled * (1.0f - satBlend) + sat * satBlend;
             }
 
-            const float frac         = juce::jlimit (0.0f, 1.0f, ratePhases[idx]);
-            const float interpSample = prevHoldSamples[idx] + (holdSamples[idx] - prevHoldSamples[idx]) * frac;
-            const float interpWeight = (1.0f - rateStep) * 0.35f;
-            const float downsampled  = holdSamples[idx] * (1.0f - interpWeight) + interpSample * interpWeight;
-
-            // Saturacion armonica asimetrica (tanh) + wavefolder musical con compensacion de ganancia
-            const float bias = 0.09f * crush;
-            float sat = (std::tanh (downsampled * drive + bias) - std::tanh (bias)) * normGain;
-
-            if (foldMix > 0.001f)
-            {
-                const float folded = std::sin (downsampled * (2.0f + drive * 0.42f));
-                sat = sat * (1.0f - foldMix * 0.48f) + folded * (foldMix * 0.52f);
-            }
-
-            // Bitcrusher (0% = 24-bit limpio sin alteracion; >0% reduce hasta 1-bit con TPDF dither y tanh calido)
-            if (bitsAmount > 0.002f)
+            // Etapa C: Cuantizacion de bits con Dither triangular (TPDF) calibrado al paso LSB
+            if (clampedBits > 0.002f)
             {
                 const float tpdf       = nextUniformBipolar() + nextUniformBipolar();
-                const float ditherGate = juce::jlimit (0.0f, 1.0f, std::abs (sat) * 80.0f);
-                const float ditherAmp  = (0.55f / quantStep) * ditherGate;
+                const float ditherGate = juce::jlimit (0.0f, 1.0f, std::abs (signal) * 4000.0f);
+                const float ditherAmp  = (0.85f / quantStep) * ditherGate;
 
-                const float preQuant = sat + tpdf * ditherAmp;
-                const float crushed  = std::round (preQuant * quantStep) / quantStep;
+                const float dithered = signal + tpdf * ditherAmp;
+                const float crushed  = std::round (dithered * quantStep) / quantStep;
 
-                const float bitDrive = 1.0f + bitsAmount * 0.55f;
-                sat = std::tanh (crushed * bitDrive) / std::tanh (bitDrive);
+                const float bitBlend = juce::jlimit (0.0f, 1.0f, clampedBits * 10.0f);
+                signal = signal * (1.0f - bitBlend) + crushed * bitBlend;
             }
 
-            // Suavizado One-Pole Low-Pass post-crusher para domar agudos metalicos excesivos
-            lpStates[idx] += lpCoeff * (sat - lpStates[idx]);
-            const float filtered = lpStates[idx];
+            // Etapa D: DAC Reconstruction Filter para suavizar bordes digitales de S&H y bits
+            float dacOut = dacReconstructionFilter.processSample (ch, signal);
+            if (clampedCrush <= 0.002f && clampedBits <= 0.002f)
+                dacOut = signal;
 
             // DC Blocker
-            const float dcOut = filtered - dcPrevIn[idx] + 0.995f * dcPrevOut[idx];
-            dcPrevIn[idx]  = filtered;
+            const float dcOut = dacOut - dcPrevIn[idx] + 0.995f * dcPrevOut[idx];
+            dcPrevIn[idx]  = dacOut;
             dcPrevOut[idx] = dcOut;
 
-            // Etapa final musical + Mix Dry/Wet + Filtros Low-Pass y High-Pass de 12 dB/oct
-            const float wet   = std::tanh (dcOut * 1.08f) / std::tanh (1.08f);
+            // Etapa E: Mix Dry/Wet + Filtros Low-Pass y High-Pass de 12 dB/oct
+            const float wet   = (clampedCrush <= 0.002f && clampedBits <= 0.002f)
+                ? dry
+                : (std::tanh (dcOut * 1.04f) / std::tanh (1.04f));
             const float mixed = dry * (1.0f - mix) + wet * mix;
 
             float lpSignal = userLowPassFilter.processSample (ch, mixed);
