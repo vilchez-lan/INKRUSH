@@ -227,30 +227,31 @@ InkrushAudioProcessorEditor::~InkrushAudioProcessorEditor()
 
 juce::Image InkrushAudioProcessorEditor::loadAssetImage (const juce::String& fileName) const
 {
-    if (fileName == "fondo-white.png")
-        return juce::ImageCache::getFromMemory (BinaryData::fondo_white_png, BinaryData::fondo_white_pngSize);
-    if (fileName == "city.png")
-        return juce::ImageCache::getFromMemory (BinaryData::city_png, BinaryData::city_pngSize);
-    if (fileName == "fase-1.png")
-        return juce::ImageCache::getFromMemory (BinaryData::fase_1_png, BinaryData::fase_1_pngSize);
-    if (fileName == "fase-2.png")
-        return juce::ImageCache::getFromMemory (BinaryData::fase_2_png, BinaryData::fase_2_pngSize);
-    if (fileName == "fase-3.png")
-        return juce::ImageCache::getFromMemory (BinaryData::fase_3_png, BinaryData::fase_3_pngSize);
-    if (fileName == "fase-4.png")
-        return juce::ImageCache::getFromMemory (BinaryData::fase_4_png, BinaryData::fase_4_pngSize);
-    if (fileName == "borde-perilla.png")
-        return juce::ImageCache::getFromMemory (BinaryData::borde_perilla_png, BinaryData::borde_perilla_pngSize);
-    if (fileName == "perilla.png")
-        return juce::ImageCache::getFromMemory (BinaryData::perilla_png, BinaryData::perilla_pngSize);
+    auto normalize = [] (const juce::String& s)
+    {
+        return s.fromLastOccurrenceOf ("/", false, false)
+                .fromLastOccurrenceOf ("\\", false, false)
+                .toLowerCase()
+                .replaceCharacter ('-', ' ')
+                .replaceCharacter ('_', ' ')
+                .trim();
+    };
 
-    int dataSize = 0;
-    const auto resourceName = fileName.replaceCharacter ('-', '_').replaceCharacter ('.', '_');
-    if (const char* data = BinaryData::getNamedResource (resourceName.toRawUTF8(), dataSize))
-        return juce::ImageCache::getFromMemory (data, dataSize);
+    const juce::String target = normalize (fileName);
+
+    for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
+    {
+        if (normalize (BinaryData::originalFilenames[i]) == target)
+        {
+            int dataSize = 0;
+            if (const char* data = BinaryData::getNamedResource (BinaryData::namedResourceList[i], dataSize))
+                return juce::ImageCache::getFromMemory (data, dataSize);
+        }
+    }
 
     return {};
 }
+
 
 void InkrushAudioProcessorEditor::timerCallback()
 {
