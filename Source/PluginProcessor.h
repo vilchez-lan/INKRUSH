@@ -58,8 +58,11 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    float nextUniformBipolar() noexcept;
 
     juce::AudioProcessorValueTreeState apvts;
+
+    double currentSampleRate = 44100.0;
 
     std::atomic<float> inputLevelDb  { -24.0f };
     std::atomic<float> outputLevelDb { -24.0f };
@@ -68,14 +71,18 @@ private:
     float smoothedOutDb = -24.0f;
 
     std::vector<float> holdSamples;
+    std::vector<float> prevHoldSamples;
     std::vector<float> ratePhases;
+    std::vector<float> lpStates;
     std::vector<float> dcPrevIn;
     std::vector<float> dcPrevOut;
 
-    juce::SmoothedValue<float> crushSmooth { 0.35f };
-    juce::SmoothedValue<float> bitsSmooth  { 10.0f };
-    juce::SmoothedValue<float> mixSmooth   { 1.0f };
+    juce::SmoothedValue<float> crushSmooth  { 0.35f };
+    juce::SmoothedValue<float> bitsSmooth   { 10.0f };
+    juce::SmoothedValue<float> mixSmooth    { 1.0f };
+    juce::SmoothedValue<float> bypassSmooth { 0.0f };
 
+    std::uint32_t ditherSeed = 0x13579BDFu;
     int currentPresetIndex = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InkrushAudioProcessor)

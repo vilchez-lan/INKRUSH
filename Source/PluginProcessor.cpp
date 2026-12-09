@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <cmath>
+#include <cstdint>
 #include <algorithm>
 
 InkrushAudioProcessor::InkrushAudioProcessor()
@@ -100,17 +101,41 @@ const juce::String InkrushAudioProcessor::getProgramName (int index)
 }
 void InkrushAudioProcessor::changeProgramName (int, const juce::String&) {}
 
+float InkrushAudioProcessor::nextUniformBipolar() noexcept
+{
+    ditherSeed ^= ditherSeed << 13;
+    ditherSeed ^= ditherSeed >> 17;
+    ditherSeed ^= ditherSeed << 5;
+    const float unit = static_cast<float> (ditherSeed >> 8) * (1.0f / 16777216.0f);
+    return unit - 0.5f;
+}
+
 void InkrushAudioProcessor::prepareToPlay (double sampleRate, int)
 {
-    const int numCh = std::max (2, getTotalNumOutputChannels());
-    holdSamples.assign (static_cast<size_t> (numCh), 0.0f);
-    ratePhases.assign  (static_cast<size_t> (numCh), 0.0f);
-    dcPrevIn.assign    (static_cast<size_t> (numCh), 0.0f);
-    dcPrevOut.assign   (static_cast<size_t> (numCh), 0.0f);
+    currentSampleRate = (sampleRate > 0.0) ? sampleRate : 44100.0;
 
-    crushSmooth.reset (sampleRate, 0.02);
-    bitsSmooth.reset  (sampleRate, 0.02);
-    mixSmooth.reset   (sampleRate, 0.02);
+    const int numCh = std::max (2, getTotalNumOutputChannels());
+    holdSamples.assign     (static_cast<size_t> (numCh), 0.0f);
+    prevHoldSamples.assign (static_cast<size_t> (numCh), 0.0f);
+    ratePhases.assign      (static_cast<size_t> (numCh), 0.0f);
+    lpStates.assign        (static_cast<size_t> (numCh), 0.0f);
+    dcPrevIn.assign        (static_cast<size_t> (numCh), 0.0f);
+    dcPrevOut.assign       (static_cast<size_t> (numCh), 0.0f);
+
+    const float initCrush  = apvts.getRawParameterValue ("crush")->load() / 100.0f;
+    const float initBits   = apvts.getRawParameterValue ("bits")->load();
+    const float initMix    = apvts.getRawParameterValue ("mix")->load() / 100.0f;
+    const float initBypass = (apvts.getRawParameterValue ("bypass")->load() >= 0.5f) ? 1.0f : 0.0f;
+
+    crushSmooth.reset  (currentSampleRate, 0.020); // 20 ms
+    bitsSmooth.reset   (currentSampleRate, 0.020); // 20 ms
+    mixSmooth.reset    (currentSampleRate, 0.020); // 20 ms
+    bypassSmooth.reset (currentSampleRate, 0.015); // 15 ms crossfade
+
+    crushSmooth.setCurrentAndTargetValue  (initCrush);
+    bitsSmooth.setCurrentAndTargetValue   (initBits);
+    mixSmooth.setCurrentAndTargetValue    (initMix);
+    bypassSmooth.setCurrentAndTargetValue (initBypass);
 
     smoothedInDb  = -24.0f;
     smoothedOutDb = -24.0f;
@@ -150,7 +175,7 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     if (numSamples == 0 || totalNumInputChannels == 0)
         return;
 
-    // 1. Measure Input Peak/RMS for INT meter (-24 dB to 0 dB)
+    // 1. Measure Input Peak for INT meter (-24 dB to 0 dB)
     float maxInputMag = 0.0f;
     for (int ch = 0; ch < totalNumInputChannels; ++ch)
         maxInputMag = std::max (maxInputMag, buffer.getMagnitude (ch, 0, numSamples));
@@ -161,67 +186,106 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         : (smoothedInDb * 0.86f + rawInDb * 0.14f);
     inputLevelDb.store (smoothedInDb, std::memory_order_relaxed);
 
-    const bool bypassed = apvts.getRawParameterValue ("bypass")->load() >= 0.5f;
+    const bool bypassed     = apvts.getRawParameterValue ("bypass")->load() >= 0.5f;
     const float crushTarget = apvts.getRawParameterValue ("crush")->load() / 100.0f;
     const float bitsTarget  = apvts.getRawParameterValue ("bits")->load();
     const float mixTarget   = apvts.getRawParameterValue ("mix")->load() / 100.0f;
 
-    crushSmooth.setTargetValue (crushTarget);
-    bitsSmooth.setTargetValue  (bitsTarget);
-    mixSmooth.setTargetValue   (mixTarget);
+    crushSmooth.setTargetValue  (crushTarget);
+    bitsSmooth.setTargetValue   (bitsTarget);
+    mixSmooth.setTargetValue    (mixTarget);
+    bypassSmooth.setTargetValue (bypassed ? 1.0f : 0.0f);
 
-    if (! bypassed)
+    if (bypassed && ! bypassSmooth.isSmoothing())
+    {
+        // Audio 100% limpio (dry) una vez completado el crossfade de 15 ms
+        crushSmooth.skip (numSamples);
+        bitsSmooth.skip  (numSamples);
+        mixSmooth.skip   (numSamples);
+    }
+    else
     {
         const int channelsToProcess = std::min (totalNumOutputChannels, static_cast<int> (holdSamples.size()));
 
         for (int sample = 0; sample < numSamples; ++sample)
         {
-            const float crush = crushSmooth.getNextValue();
-            const float bits  = bitsSmooth.getNextValue();
-            const float mix   = mixSmooth.getNextValue();
+            const float crush       = crushSmooth.getNextValue();
+            const float bits        = bitsSmooth.getNextValue();
+            const float mix         = mixSmooth.getNextValue();
+            const float bypassBlend = bypassSmooth.getNextValue();
 
-            const float drive     = 1.0f + std::pow (crush, 1.5f) * 20.0f;
-            const float foldMix   = juce::jlimit (0.0f, 1.0f, (crush - 0.35f) * 1.45f);
-            const float rateStep  = juce::jmax (0.04f, 1.0f - std::pow (crush, 1.8f) * 0.85f);
+            const float drive     = 1.0f + std::pow (crush, 1.45f) * 14.0f;
+            const float foldMix   = juce::jlimit (0.0f, 1.0f, (crush - 0.40f) * 1.35f);
+            const float rateStep  = juce::jmax (0.045f, 1.0f - std::pow (crush, 1.75f) * 0.88f);
             const float quantStep = std::pow (2.0f, juce::jlimit (2.0f, 16.0f, bits) - 1.0f);
+
+            // Filtro One-Pole Low-Pass dinamico post-crusher segun la frecuencia de muestreo efectiva
+            const double effectiveSr = currentSampleRate * static_cast<double> (rateStep);
+            const float lpCutoffHz   = juce::jlimit (950.0f,
+                                                     static_cast<float> (currentSampleRate * 0.45),
+                                                     static_cast<float> (effectiveSr * 0.42 + 1200.0));
+            const float lpCoeff      = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * lpCutoffHz
+                                                        / static_cast<float> (currentSampleRate));
+
+            const float normGain = 1.0f / std::max (0.48f, std::tanh (drive * 0.48f));
 
             for (int ch = 0; ch < channelsToProcess; ++ch)
             {
                 auto* channelData = buffer.getWritePointer (ch);
-                const float dry = channelData[sample];
+                const float dry   = channelData[sample];
+                const size_t idx  = static_cast<size_t> (ch);
 
-                const size_t idx = static_cast<size_t> (ch);
+                // Downsampler: Sample & Hold combinado con interpolacion lineal suave
                 ratePhases[idx] += rateStep;
                 if (ratePhases[idx] >= 1.0f)
                 {
-                    ratePhases[idx] -= 1.0f;
-                    holdSamples[idx] = dry;
+                    ratePhases[idx]     -= 1.0f;
+                    prevHoldSamples[idx] = holdSamples[idx];
+                    holdSamples[idx]     = dry;
                 }
 
-                const float held = holdSamples[idx];
+                const float frac         = juce::jlimit (0.0f, 1.0f, ratePhases[idx]);
+                const float interpSample = prevHoldSamples[idx] + (holdSamples[idx] - prevHoldSamples[idx]) * frac;
+                const float interpWeight = (1.0f - rateStep) * 0.35f;
+                const float downsampled  = holdSamples[idx] * (1.0f - interpWeight) + interpSample * interpWeight;
 
-                // Asymmetric saturation + wavefolder
-                const float bias = 0.12f * crush;
-                float sat = std::tanh (held * drive + bias) - std::tanh (bias);
-                sat /= std::max (0.45f, std::tanh (drive * 0.45f));
+                // Saturacion armonica asimetrica (tanh) + wavefolder musical con compensacion de ganancia
+                const float bias = 0.09f * crush;
+                float sat = (std::tanh (downsampled * drive + bias) - std::tanh (bias)) * normGain;
 
                 if (foldMix > 0.001f)
                 {
-                    const float folded = std::sin (held * (2.2f + drive * 0.5f));
-                    sat = sat * (1.0f - foldMix * 0.55f) + folded * (foldMix * 0.65f);
+                    const float folded = std::sin (downsampled * (2.0f + drive * 0.42f));
+                    sat = sat * (1.0f - foldMix * 0.48f) + folded * (foldMix * 0.52f);
                 }
 
-                // Bit quantization
+                // Bitcrusher con dithering triangular (TPDF) sutil + saturacion calida y compensacion
                 if (bits < 15.8f)
-                    sat = std::round (sat * quantStep) / quantStep;
+                {
+                    const float tpdf       = nextUniformBipolar() + nextUniformBipolar();
+                    const float ditherGate = juce::jlimit (0.0f, 1.0f, std::abs (sat) * 80.0f);
+                    const float ditherAmp  = (0.55f / quantStep) * ditherGate;
+
+                    const float preQuant = sat + tpdf * ditherAmp;
+                    const float crushed  = std::round (preQuant * quantStep) / quantStep;
+
+                    const float bitDrive = 1.0f + (16.0f - bits) * 0.045f;
+                    sat = std::tanh (crushed * bitDrive) / std::tanh (bitDrive);
+                }
+
+                // Suavizado One-Pole Low-Pass post-crusher para domar agudos metalicos excesivos
+                lpStates[idx] += lpCoeff * (sat - lpStates[idx]);
+                const float filtered = lpStates[idx];
 
                 // DC Blocker
-                const float dcOut = sat - dcPrevIn[idx] + 0.995f * dcPrevOut[idx];
-                dcPrevIn[idx]  = sat;
+                const float dcOut = filtered - dcPrevIn[idx] + 0.995f * dcPrevOut[idx];
+                dcPrevIn[idx]  = filtered;
                 dcPrevOut[idx] = dcOut;
 
-                const float wet = std::tanh (dcOut * 0.94f);
-                channelData[sample] = dry * (1.0f - mix) + wet * mix;
+                // Etapa final musical + Mix Dry/Wet + Crossfade de Bypass de 15 ms
+                const float wet       = std::tanh (dcOut * 1.08f) / std::tanh (1.08f);
+                const float processed = dry * (1.0f - mix) + wet * mix;
+                channelData[sample]   = processed * (1.0f - bypassBlend) + dry * bypassBlend;
             }
         }
     }

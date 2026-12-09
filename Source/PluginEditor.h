@@ -4,10 +4,10 @@
 #include "PluginProcessor.h"
 #include <memory>
 
-class InkKnobLookAndFeel : public juce::LookAndFeel_V4
+class InkrushKnobLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    InkKnobLookAndFeel (juce::Image bordeImg, juce::Image perillaImg);
+    InkrushKnobLookAndFeel (juce::Image bordeImg, juce::Image perillaImg);
 
     void drawRotarySlider (juce::Graphics& g,
                            int x, int y, int width, int height,
@@ -16,10 +16,30 @@ public:
                            float rotaryEndAngle,
                            juce::Slider& slider) override;
 
+    void drawToggleButton (juce::Graphics& g,
+                           juce::ToggleButton& button,
+                           bool shouldDrawButtonAsHighlighted,
+                           bool shouldDrawButtonAsDown) override;
+
+    void drawButtonBackground (juce::Graphics& g,
+                               juce::Button& button,
+                               const juce::Colour& backgroundColour,
+                               bool shouldDrawButtonAsHighlighted,
+                               bool shouldDrawButtonAsDown) override;
+
+    void drawButtonText (juce::Graphics& g,
+                         juce::TextButton& button,
+                         bool shouldDrawButtonAsHighlighted,
+                         bool shouldDrawButtonAsDown) override;
+
 private:
+    void drawKnobGraphics (juce::Graphics& g, juce::Rectangle<float> bounds, float angle) const;
+
     juce::Image bordeImage;
     juce::Image perillaImage;
 };
+
+using InkKnobLookAndFeel = InkrushKnobLookAndFeel;
 
 class InkLevelMeter : public juce::Component
 {
@@ -62,20 +82,20 @@ private:
     juce::Image bordePerillaImg;
     juce::Image perillaImg;
 
-    std::unique_ptr<InkKnobLookAndFeel> knobLookAndFeel;
+    std::unique_ptr<InkrushKnobLookAndFeel> knobLookAndFeel;
 
     // Preset selector: < PRESET >
     juce::TextButton prevPresetButton { "<" };
     juce::Label presetLabel;
     juce::TextButton nextPresetButton { ">" };
 
-    // Knobs
-    juce::Slider bypassKnob;
+    // Controls
+    juce::ToggleButton bypassButton;
     juce::Slider bitsKnob;
     juce::Slider mixKnob;
     juce::Slider crushKnob;
 
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bypassAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bitsAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> crushAttachment;
@@ -84,8 +104,9 @@ private:
     InkLevelMeter inputMeter  { InkLevelMeter::Side::LeftInput };
     InkLevelMeter outputMeter { InkLevelMeter::Side::RightOutput };
 
-    // Solid 2D comic-style creature phase index (0..3)
+    // Solid 2D comic-style creature phase index (0..3) and bypass state cache
     int currentPhase = 0;
+    bool lastBypassState = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InkrushAudioProcessorEditor)
 };
