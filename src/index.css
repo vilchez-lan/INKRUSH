@@ -2,28 +2,25 @@
 
 @layer base {
   body {
-    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: 'Amatic SC', cursive, sans-serif;
     user-select: none;
     overflow-x: hidden;
   }
 }
 
-.font-display {
-  font-family: 'Archivo Black', Impact, 'Arial Black', sans-serif;
+.font-ink-title {
+  font-family: 'Permanent Marker', Impact, sans-serif;
+}
+
+.font-ink-label {
+  font-family: 'Amatic SC', sans-serif;
+  font-weight: 700;
 }
 
 .font-mono-tech {
   font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-@keyframes ink-shake {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  20% { transform: translate(-1.5px, 1px) rotate(-0.6deg); }
-  40% { transform: translate(1.5px, -1px) rotate(0.6deg); }
-  60% { transform: translate(-1px, -1.5px) rotate(-0.4deg); }
-  80% { transform: translate(1px, 1.5px) rotate(0.4deg); }
-}
-
-.animate-ink-shake {
-  animation: ink-shake 0.14s infinite linear;
+.plugin-canvas {
+  container-type: inline-size;
 }

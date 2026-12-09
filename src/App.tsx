@@ -1,34 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Download,
-  Mic,
-  MicOff,
-  Play,
-  Power,
-  RotateCcw,
-  Square,
-  Upload,
-} from 'lucide-react';
-import {
-  BUILT_IN_LOOPS,
-  BuiltInLoopId,
-} from './audio/builtInLoops';
+import { Mic, MicOff, Play, Square, Upload } from 'lucide-react';
+import { BUILT_IN_LOOPS, BuiltInLoopId } from './audio/builtInLoops';
 import { InkrushEngine, MeterReading, SourceMode } from './audio/InkrushEngine';
 import {
   DEFAULT_PARAMS,
   INKRUSH_PRESETS,
   InkrushParams,
 } from './audio/inkrushWorklet';
-import { HeroInkKnob } from './components/HeroInkKnob';
-import { InkVisualizer } from './components/InkVisualizer';
-import { MicroInkKnob } from './components/MicroInkKnob';
-
-const PHASE_COPY: Record<1 | 2 | 3 | 4, { title: string; subtitle: string }> = {
-  1: { title: 'FASE 01 / DORMANT', subtitle: 'Subtle Ink Warmth' },
-  2: { title: 'FASE 02 / GRIN', subtitle: 'Asymmetric Crunch' },
-  3: { title: 'FASE 03 / MANIC', subtitle: 'Wavefold & Bit Shred' },
-  4: { title: 'FASE 04 / OVERLOAD', subtitle: 'Dripping Ink Chaos' },
-};
+import { InkLevelMeter } from './components/InkLevelMeter';
+import { InkRotaryKnob } from './components/InkRotaryKnob';
 
 export function App() {
   const engineRef = useRef<InkrushEngine | null>(null);
@@ -38,21 +18,20 @@ export function App() {
   const engine = engineRef.current;
 
   const [params, setParams] = useState<InkrushParams>(DEFAULT_PARAMS);
-  const [activePresetId, setActivePresetId] = useState<string>('street-grin');
+  const [presetIndex, setPresetIndex] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [sourceMode, setSourceMode] = useState<SourceMode>('loop');
   const [activeLoop, setActiveLoop] = useState<BuiltInLoopId>('808-break');
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
-  const [meter, setMeter] = useState<MeterReading>({ rms: 0, peak: 0 });
+  const [meter, setMeter] = useState<MeterReading>({ inputDb: -24, outputDb: -24 });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [isExporting, setIsExporting] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const latestMeterRef = useRef<MeterReading>({ inputDb: -24, outputDb: -24 });
 
   useEffect(() => {
     engine.setMeterCallback((reading) => {
-      setMeter(reading);
+      latestMeterRef.current = reading;
     });
     return () => {
       engine.dispose();
@@ -63,38 +42,36 @@ export function App() {
     engine.applyParams(params);
   }, [engine, params]);
 
-  // Determine visual creature phase from CRUSH + audio RMS energy
-  const effectiveIntensity = useMemo(() => {
-    if (params.bypass) return 0;
-    const dynamicBoost = isPlaying ? Math.min(18, meter.rms * 24) : 0;
-    return Math.min(100, params.crush + dynamicBoost * 0.55);
-  }, [params.crush, params.bypass, isPlaying, meter.rms]);
-
-  const phase: 1 | 2 | 3 | 4 = useMemo(() => {
-    if (effectiveIntensity < 25) return 1;
-    if (effectiveIntensity < 55) return 2;
-    if (effectiveIntensity < 82) return 3;
-    return 4;
-  }, [effectiveIntensity]);
-
-  const updateParam = useCallback(
-    <K extends keyof InkrushParams>(key: K, val: InkrushParams[K]) => {
-      setParams((prev) => ({ ...prev, [key]: val }));
-      setActivePresetId('custom');
-    },
-    [],
-  );
-
-  const handleCrushChange = useCallback((nextCrush: number) => {
-    setParams((prev) => ({ ...prev, crush: nextCrush }));
-    setActivePresetId('custom');
+  // 60 FPS meter refresh
+  useEffect(() => {
+    let rafId = 0;
+    const tick = () => {
+      const m = latestMeterRef.current;
+      setMeter((prev) =>
+        Math.abs(prev.inputDb - m.inputDb) > 0.08 || Math.abs(prev.outputDb - m.outputDb) > 0.08
+          ? m
+          : prev,
+      );
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, []);
 
-  const applyPreset = useCallback((presetId: string) => {
-    const preset = INKRUSH_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    setParams({ ...preset.params });
-    setActivePresetId(preset.id);
+  // Crisp 2D comic cut across FASE 1..4 based strictly on CRUSH (0-25, 25-50, 50-75, 75-100)
+  const phase: 1 | 2 | 3 | 4 = useMemo(() => {
+    if (params.crush >= 75) return 4;
+    if (params.crush >= 50) return 3;
+    if (params.crush >= 25) return 2;
+    return 1;
+  }, [params.crush]);
+
+  const cyclePreset = useCallback((delta: number) => {
+    setPresetIndex((prev) => {
+      const next = (prev + delta + INKRUSH_PRESETS.length) % INKRUSH_PRESETS.length;
+      setParams({ ...INKRUSH_PRESETS[next].params });
+      return next;
+    });
   }, []);
 
   const handleTogglePlay = async () => {
@@ -108,7 +85,7 @@ export function App() {
         setIsPlaying(true);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to start audio');
+      setErrorMsg(err instanceof Error ? err.message : 'Audio error');
       setIsPlaying(false);
     }
   };
@@ -121,7 +98,7 @@ export function App() {
       await engine.playLoop(loopId);
       setIsPlaying(true);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to play loop');
+      setErrorMsg(err instanceof Error ? err.message : 'Loop error');
     }
   };
 
@@ -133,7 +110,7 @@ export function App() {
       setSourceMode('file');
       setIsPlaying(true);
     } catch {
-      setErrorMsg('Unsupported or unreadable audio file.');
+      setErrorMsg('Could not decode audio file.');
     }
   };
 
@@ -150,56 +127,26 @@ export function App() {
       setSourceMode('mic');
       setIsPlaying(true);
     } catch {
-      setErrorMsg('Microphone permission denied or unavailable.');
+      setErrorMsg('Microphone unavailable.');
     }
   };
 
-  const handleExportWav = async () => {
-    setErrorMsg(null);
-    setIsExporting(true);
-    try {
-      const { blob, filename } = await engine.exportProcessedWav();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      setErrorMsg('WAV export failed.');
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
-  const meterPercent = Math.min(100, Math.round(meter.peak * 100));
-  const shouldShake =
-    isPlaying && !params.bypass && (phase === 4 || (phase === 3 && meter.peak > 0.65));
+  const bitsToKnobPercent = (bits: number) => ((16 - bits) / 14) * 100;
+  const knobPercentToBits = (pct: number) => 16 - (pct / 100) * 14;
 
   return (
     <div
-      className="min-h-screen w-full bg-[#0c0c0e] flex flex-col items-center justify-center p-2 sm:p-5 gap-3"
-      onDragOver={(e) => {
-        e.preventDefault();
-        setDragOver(true);
-      }}
-      onDragLeave={() => setDragOver(false)}
+      className="min-h-screen w-full bg-[#0c0c0e] flex flex-col items-center justify-center p-3 sm:p-6 gap-3"
+      onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        setDragOver(false);
         const file = e.dataTransfer.files?.[0];
         if (file) void handleFileLoad(file);
       }}
     >
-      {/* Main VST Plugin Window (4:3 faceplate matching FONDO WHITE.png) */}
-      <main
-        className={`relative w-full max-w-[960px] rounded-sm border-[3px] border-black shadow-[0_24px_70px_rgba(0,0,0,0.85)] overflow-hidden bg-white ${
-          dragOver ? 'ring-4 ring-white' : ''
-        }`}
-      >
-        {/* Background paper layer */}
+      {/* Official 1000 x 700 Minimalist Monochrome Plugin Canvas */}
+      <main className="plugin-canvas relative w-full max-w-[1000px] aspect-[1000/700] bg-white rounded-[14px] border-[4px] border-black shadow-[0_24px_70px_rgba(0,0,0,0.85)] overflow-hidden">
+        {/* Background Paper Layer */}
         <img
           src="/assets/fondo-white.png"
           alt=""
@@ -207,277 +154,283 @@ export function App() {
           className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
         />
 
-        {/* Ink cityscape framing the bottom left & right */}
+        {/* Bottom Cityscape Layer (X=0, Y=380, 1000x320) */}
         <img
           src="/assets/city.png"
           alt=""
           draggable={false}
-          className="absolute bottom-0 left-0 right-0 w-full h-auto max-h-[48%] object-cover object-bottom pointer-events-none select-none opacity-95"
+          className="absolute left-0 bottom-0 w-full h-[45.71%] object-cover object-bottom pointer-events-none select-none"
         />
 
-        {/* Plugin Foreground Layout */}
-        <div className="relative z-10 flex flex-col justify-between min-h-[600px] sm:min-h-[680px] p-4 sm:p-6">
-          {/* Top Plugin Bezel Strip */}
-          <header className="flex flex-wrap items-center justify-between gap-2 border-b-[2.5px] border-black pb-3">
-            <div className="flex items-center gap-3">
-              <div className="bg-black text-white px-3 py-1 shadow-[3px_3px_0px_rgba(0,0,0,0.28)]">
-                <h1 className="font-display text-xl sm:text-2xl tracking-[0.14em] leading-none">
-                  INKRUSH
-                </h1>
-              </div>
-              <div className="hidden sm:flex flex-col leading-tight">
-                <span className="font-mono-tech text-[11px] font-bold tracking-widest uppercase">
-                  {PHASE_COPY[phase].title}
-                </span>
-                <span className="font-mono-tech text-[10px] text-neutral-600 uppercase">
-                  {PHASE_COPY[phase].subtitle}
-                </span>
-              </div>
-            </div>
+        {/* 1. Top-Left Title: INKRUSH (X=45, Y=42) */}
+        <h1
+          className="font-ink-title absolute text-black leading-none tracking-tight select-none pointer-events-none"
+          style={{
+            left: '4.5%',
+            top: '5.5%',
+            fontSize: '3.6cqw',
+          }}
+        >
+          INKRUSH
+        </h1>
 
-            {/* Presets + Bypass + Reset */}
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Preset Selector"
-                value={activePresetId}
-                onChange={(e) => applyPreset(e.target.value)}
-                className="border-2 border-black bg-white px-2.5 py-1 font-mono-tech text-xs font-bold uppercase tracking-wider shadow-[2px_2px_0px_#000] outline-none cursor-pointer"
-              >
-                {activePresetId === 'custom' && (
-                  <option value="custom">CUSTOM INK</option>
-                )}
-                {INKRUSH_PRESETS.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setParams({ ...DEFAULT_PARAMS });
-                  setActivePresetId('street-grin');
-                }}
-                title="Reset all knobs to default"
-                className="flex items-center gap-1 border-2 border-black bg-white hover:bg-neutral-100 px-2 py-1 font-mono-tech text-xs font-bold shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">INIT</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => updateParam('bypass', !params.bypass)}
-                aria-pressed={params.bypass}
-                className={`flex items-center gap-1.5 border-2 border-black px-2.5 py-1 font-mono-tech text-xs font-bold uppercase tracking-wider shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer transition-colors ${
-                  params.bypass
-                    ? 'bg-white text-black'
-                    : 'bg-black text-white'
-                }`}
-              >
-                <Power className="w-3.5 h-3.5" />
-                {params.bypass ? 'BYPASSED' : 'ACTIVE'}
-              </button>
-            </div>
-          </header>
-
-          {/* Center Hero Stage: Creature Mascot + Master Knob + Scope */}
-          <section className="flex-1 grid grid-cols-1 md:grid-cols-12 items-center gap-4 py-3">
-            {/* Left/Center Creature Mascot (FASE 1 - FASE 4) */}
-            <div className="md:col-span-6 flex flex-col items-center justify-center relative">
-              <div
-                className={`relative w-60 h-72 sm:w-72 sm:h-84 flex items-center justify-center ${
-                  shouldShake ? 'animate-ink-shake' : ''
-                }`}
-                style={{
-                  transform:
-                    isPlaying && !params.bypass
-                      ? `scale(${1 + Math.min(0.055, meter.rms * 0.08)})`
-                      : 'scale(1)',
-                  transition: 'transform 65ms ease-out',
-                }}
-              >
-                {[1, 2, 3, 4].map((p) => (
-                  <img
-                    key={p}
-                    src={`/assets/fase-${p}.png`}
-                    alt={`INKRUSH Creature Phase ${p}`}
-                    draggable={false}
-                    className={`absolute inset-0 w-full h-full object-contain pointer-events-none select-none transition-opacity duration-150 ${
-                      phase === p ? 'opacity-100' : 'opacity-0'
-                    } ${params.bypass ? 'opacity-45' : ''}`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            {/* Right Hero Master CRUSH Knob + Scope + Output Meter */}
-            <div className="md:col-span-6 flex flex-col items-center justify-center gap-4">
-              <HeroInkKnob
-                value={params.crush}
-                onChange={handleCrushChange}
-                phase={phase}
-                bypass={params.bypass}
-              />
-
-              <InkVisualizer
-                engine={engine}
-                isPlaying={isPlaying}
-                crush={params.crush}
-                bypass={params.bypass}
-              />
-
-              {/* Peak Ink Bar */}
-              <div className="w-full max-w-[270px] flex items-center gap-2">
-                <span className="font-mono-tech text-[10px] font-bold tracking-wider">
-                  OUT
-                </span>
-                <div className="flex-1 h-2.5 border-2 border-black bg-white p-[1px]">
-                  <div
-                    className="h-full bg-black transition-[width] duration-75"
-                    style={{ width: `${meterPercent}%` }}
-                  />
-                </div>
-                <span className="font-mono-tech text-[10px] font-bold tabular-nums w-8 text-right">
-                  {meterPercent}%
-                </span>
-              </div>
-            </div>
-          </section>
-
-          {/* Bottom Secondary Ink Knobs Strip (cleanly elevated over cityscape) */}
-          <section className="flex flex-wrap items-center justify-center gap-3 sm:gap-5 pt-2 pb-1">
-            <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-5 bg-white/92 backdrop-blur-[2px] border-2 border-black px-4 py-2.5 shadow-[4px_4px_0px_#000]">
-              <MicroInkKnob
-                label="INK"
-                value={params.ink}
-                min={0}
-                max={100}
-                step={1}
-                defaultValue={DEFAULT_PARAMS.ink}
-                unit="%"
-                onChange={(v) => updateParam('ink', v)}
-                disabled={params.bypass}
-              />
-              <MicroInkKnob
-                label="BITS"
-                value={params.bits}
-                min={2}
-                max={16}
-                step={0.5}
-                defaultValue={DEFAULT_PARAMS.bits}
-                unit="b"
-                onChange={(v) => updateParam('bits', v)}
-                disabled={params.bypass}
-              />
-              <MicroInkKnob
-                label="RATE"
-                value={params.rate}
-                min={0}
-                max={100}
-                step={1}
-                defaultValue={DEFAULT_PARAMS.rate}
-                unit="%"
-                onChange={(v) => updateParam('rate', v)}
-                disabled={params.bypass}
-              />
-              <MicroInkKnob
-                label="TONE"
-                value={params.tone}
-                min={-100}
-                max={100}
-                step={2}
-                defaultValue={DEFAULT_PARAMS.tone}
-                formatValue={(v) => (v > 0 ? `+${Math.round(v)}` : `${Math.round(v)}`)}
-                onChange={(v) => updateParam('tone', v)}
-                disabled={params.bypass}
-              />
-              <MicroInkKnob
-                label="MIX"
-                value={params.mix}
-                min={0}
-                max={100}
-                step={1}
-                defaultValue={DEFAULT_PARAMS.mix}
-                unit="%"
-                onChange={(v) => updateParam('mix', v)}
-                disabled={params.bypass}
-              />
-              <MicroInkKnob
-                label="OUT"
-                value={params.output}
-                min={-24}
-                max={12}
-                step={0.5}
-                defaultValue={DEFAULT_PARAMS.output}
-                formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}dB`}
-                onChange={(v) => updateParam('output', v)}
-                disabled={params.bypass}
-              />
-            </div>
-          </section>
+        {/* 2. Top-Center Preset Selector: <   PRESET   > (X=390, Y=45) */}
+        <div
+          className="absolute flex items-center justify-between"
+          style={{
+            left: '39%',
+            top: '6.43%',
+            width: '22%',
+            height: '5.14%',
+          }}
+        >
+          <button
+            type="button"
+            aria-label="Previous preset"
+            onClick={() => cyclePreset(-1)}
+            className="font-ink-label text-black hover:opacity-60 active:scale-90 transition-transform cursor-pointer px-2 leading-none"
+            style={{ fontSize: '2.5cqw' }}
+          >
+            &lt;
+          </button>
+          <span
+            className="font-ink-label text-black leading-none tracking-wider uppercase text-center"
+            style={{ fontSize: '2.6cqw' }}
+          >
+            {INKRUSH_PRESETS[presetIndex].name}
+          </span>
+          <button
+            type="button"
+            aria-label="Next preset"
+            onClick={() => cyclePreset(1)}
+            className="font-ink-label text-black hover:opacity-60 active:scale-90 transition-transform cursor-pointer px-2 leading-none"
+            style={{ fontSize: '2.5cqw' }}
+          >
+            &gt;
+          </button>
         </div>
 
-        {/* Drag-and-Drop Overlay */}
-        {dragOver && (
-          <div className="absolute inset-0 z-30 bg-white/90 border-4 border-dashed border-black flex items-center justify-center">
-            <div className="bg-black text-white px-6 py-3 font-display text-lg tracking-widest uppercase">
-              DROP AUDIO FILE TO CRUSH
-            </div>
+        {/* 3. Top-Right BYPASS Knob (X=860, Y=55, 64x64) + BYPASS Label */}
+        <div
+          className="absolute flex flex-col items-center"
+          style={{
+            left: '86%',
+            top: '7.86%',
+            width: '6.4%',
+          }}
+        >
+          <InkRotaryKnob
+            label="BYPASS"
+            value={params.bypass ? 1 : 0}
+            min={0}
+            max={1}
+            defaultValue={0}
+            isToggle
+            onChange={(val) =>
+              setParams((prev) => ({ ...prev, bypass: val >= 0.5 }))
+            }
+            className="w-full aspect-square"
+          />
+          <span
+            className="font-ink-label text-black leading-none mt-[6%]"
+            style={{ fontSize: '1.65cqw' }}
+          >
+            BYPASS
+          </span>
+        </div>
+
+        {/* 4. Center Spiky Creature: 100% static & solid 1.0 opacity comic cut (X=340, Y=110, 320x320) */}
+        <div
+          className="absolute pointer-events-none select-none"
+          style={{
+            left: '34%',
+            top: '15.71%',
+            width: '32%',
+            height: '45.71%',
+          }}
+        >
+          <img
+            src={`/assets/fase-${phase}.png`}
+            alt={`INKRUSH Fase ${phase}`}
+            draggable={false}
+            className="w-full h-full object-contain"
+          />
+        </div>
+
+        {/* 5. Left Input Meter: INT (X=80, Y=240) */}
+        <div
+          className="absolute"
+          style={{
+            left: '6.6%',
+            top: '29.7%',
+            width: '8.2%',
+            height: '19.6%',
+          }}
+        >
+          <InkLevelMeter
+            side="left"
+            label="INT"
+            levelDb={meter.inputDb}
+          />
+        </div>
+
+        {/* 6. Right Output Meter: OUT (X=900, Y=240) */}
+        <div
+          className="absolute"
+          style={{
+            left: '84.8%',
+            top: '29.7%',
+            width: '8.2%',
+            height: '19.6%',
+          }}
+        >
+          <InkLevelMeter
+            side="right"
+            label="OUT"
+            levelDb={meter.outputDb}
+          />
+        </div>
+
+        {/* 7. Mid-Left Knob: BITS (X=220, Y=360, 100x100) */}
+        <div
+          className="absolute flex flex-col items-center"
+          style={{
+            left: '22%',
+            top: '51.43%',
+            width: '10%',
+          }}
+        >
+          <InkRotaryKnob
+            label="BITS"
+            value={bitsToKnobPercent(params.bits)}
+            min={0}
+            max={100}
+            defaultValue={bitsToKnobPercent(DEFAULT_PARAMS.bits)}
+            onChange={(pct) =>
+              setParams((prev) => ({ ...prev, bits: knobPercentToBits(pct) }))
+            }
+            className="w-full aspect-square"
+          />
+          <span
+            className="font-ink-label text-black leading-none mt-[6%]"
+            style={{ fontSize: '2cqw' }}
+          >
+            BITS
+          </span>
+        </div>
+
+        {/* 8. Mid-Right Knob: MIX (X=680, Y=360, 100x100) */}
+        <div
+          className="absolute flex flex-col items-center"
+          style={{
+            left: '68%',
+            top: '51.43%',
+            width: '10%',
+          }}
+        >
+          <InkRotaryKnob
+            label="MIX"
+            value={params.mix}
+            min={0}
+            max={100}
+            defaultValue={DEFAULT_PARAMS.mix}
+            onChange={(val) => setParams((prev) => ({ ...prev, mix: val }))}
+            className="w-full aspect-square"
+          />
+          <span
+            className="font-ink-label text-black leading-none mt-[6%]"
+            style={{ fontSize: '2cqw' }}
+          >
+            MIX
+          </span>
+        </div>
+
+        {/* 9. Bottom-Center Main Knob: CRUSH (X=430, Y=510, 140x140) + MIN / CRUSH / MAX */}
+        <div
+          className="absolute flex flex-col items-center"
+          style={{
+            left: '43%',
+            top: '72.86%',
+            width: '14%',
+          }}
+        >
+          <InkRotaryKnob
+            label="CRUSH"
+            value={params.crush}
+            min={0}
+            max={100}
+            defaultValue={DEFAULT_PARAMS.crush}
+            onChange={(val) => setParams((prev) => ({ ...prev, crush: val }))}
+            className="w-full aspect-square"
+          />
+          <div className="w-[140%] flex items-baseline justify-between mt-[4%] px-1">
+            <span
+              className="font-ink-label text-black leading-none"
+              style={{ fontSize: '1.6cqw' }}
+            >
+              MIN
+            </span>
+            <span
+              className="font-ink-label text-black leading-none"
+              style={{ fontSize: '2.2cqw' }}
+            >
+              CRUSH
+            </span>
+            <span
+              className="font-ink-label text-black leading-none"
+              style={{ fontSize: '1.6cqw' }}
+            >
+              MAX
+            </span>
           </div>
-        )}
+        </div>
       </main>
 
-      {/* External Studio Transport & Audio I/O Dock */}
-      <footer className="w-full max-w-[960px] bg-[#16161a] text-white border border-neutral-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Play/Stop + Built-In Loop Selector */}
+      {/* Discreet Studio Audio Audition Strip (outside plugin window) */}
+      <div className="w-full max-w-[1000px] flex flex-wrap items-center justify-between gap-2 px-1 text-neutral-300">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void handleTogglePlay()}
-            className={`flex items-center gap-2 px-4 py-2 font-mono-tech text-xs font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 font-mono-tech text-[11px] font-bold uppercase border transition-colors cursor-pointer ${
               isPlaying
-                ? 'bg-white text-black border-white hover:bg-neutral-200'
-                : 'bg-black text-white border-neutral-600 hover:border-white'
+                ? 'bg-white text-black border-white'
+                : 'bg-transparent text-white border-neutral-700 hover:border-white'
             }`}
           >
             {isPlaying ? (
               <>
-                <Square className="w-3.5 h-3.5 fill-current" />
+                <Square className="w-3 h-3 fill-current" />
                 STOP
               </>
             ) : (
               <>
-                <Play className="w-3.5 h-3.5 fill-current" />
-                PLAY
+                <Play className="w-3 h-3 fill-current" />
+                TEST AUDIO
               </>
             )}
           </button>
 
-          <div className="flex flex-wrap items-center gap-1 bg-black/50 p-1 border border-neutral-800">
-            {BUILT_IN_LOOPS.map((loop) => {
-              const active = sourceMode === 'loop' && activeLoop === loop.id;
-              return (
-                <button
-                  key={loop.id}
-                  type="button"
-                  onClick={() => void handleSelectLoop(loop.id)}
-                  className={`px-2.5 py-1 font-mono-tech text-[11px] font-semibold uppercase tracking-wide transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-white text-black'
-                      : 'text-neutral-300 hover:text-white hover:bg-neutral-800'
-                  }`}
-                >
-                  {loop.label}
-                </button>
-              );
-            })}
-          </div>
+          {BUILT_IN_LOOPS.map((loop) => {
+            const active = sourceMode === 'loop' && activeLoop === loop.id;
+            return (
+              <button
+                key={loop.id}
+                type="button"
+                onClick={() => void handleSelectLoop(loop.id)}
+                className={`px-2 py-1 font-mono-tech text-[10px] uppercase border transition-colors cursor-pointer ${
+                  active
+                    ? 'border-white text-white bg-neutral-800'
+                    : 'border-transparent text-neutral-400 hover:text-white'
+                }`}
+              >
+                {loop.label}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Right: Upload File, Mic In, Export WAV */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <input
             ref={fileInputRef}
             type="file"
@@ -489,61 +442,40 @@ export function App() {
               e.target.value = '';
             }}
           />
-
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className={`flex items-center gap-1.5 px-3 py-2 font-mono-tech text-xs font-semibold uppercase border transition-colors cursor-pointer ${
-              sourceMode === 'file'
-                ? 'bg-white text-black border-white'
-                : 'bg-transparent text-neutral-200 border-neutral-700 hover:border-white'
-            }`}
-            title="Upload or drop a WAV/MP3/OGG audio file"
+            className="flex items-center gap-1 px-2.5 py-1.5 font-mono-tech text-[10px] uppercase border border-neutral-700 hover:border-white text-neutral-200 cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5" />
-            <span className="max-w-[140px] truncate">
-              {sourceMode === 'file' && uploadedFileName
-                ? uploadedFileName
-                : 'LOAD AUDIO'}
+            <Upload className="w-3 h-3" />
+            <span className="max-w-[120px] truncate">
+              {sourceMode === 'file' && uploadedFileName ? uploadedFileName : 'LOAD AUDIO'}
             </span>
           </button>
-
           <button
             type="button"
             onClick={() => void handleToggleMic()}
-            className={`flex items-center gap-1.5 px-3 py-2 font-mono-tech text-xs font-semibold uppercase border transition-colors cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1.5 font-mono-tech text-[10px] uppercase border cursor-pointer ${
               sourceMode === 'mic' && isPlaying
                 ? 'bg-white text-black border-white'
-                : 'bg-transparent text-neutral-200 border-neutral-700 hover:border-white'
+                : 'border-neutral-700 hover:border-white text-neutral-200'
             }`}
-            title="Process live microphone or line input"
           >
             {sourceMode === 'mic' && isPlaying ? (
-              <Mic className="w-3.5 h-3.5" />
+              <Mic className="w-3 h-3" />
             ) : (
-              <MicOff className="w-3.5 h-3.5" />
+              <MicOff className="w-3 h-3" />
             )}
-            LIVE MIC
-          </button>
-
-          <button
-            type="button"
-            disabled={isExporting || sourceMode === 'mic'}
-            onClick={() => void handleExportWav()}
-            className="flex items-center gap-1.5 px-3 py-2 font-mono-tech text-xs font-bold uppercase bg-white text-black border border-white hover:bg-neutral-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-            title="Render current audio through INKRUSH and download WAV"
-          >
-            <Download className="w-3.5 h-3.5" />
-            {isExporting ? 'RENDERING...' : 'EXPORT WAV'}
+            MIC
           </button>
         </div>
 
         {errorMsg && (
-          <div className="w-full font-mono-tech text-xs text-red-400 border-t border-neutral-800 pt-2">
+          <div className="w-full font-mono-tech text-[11px] text-red-400">
             {errorMsg}
           </div>
         )}
-      </footer>
+      </div>
     </div>
   );
 }
