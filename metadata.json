@@ -1,0 +1,7 @@
+{
+  "name": "INKRUSH",
+  "description": "Web Audio distortion, bitcrusher, and wavefolding saturation effect plugin inspired by the INKRUSH manga-ink audio processor.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
