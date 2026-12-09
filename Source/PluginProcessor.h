@@ -50,7 +50,7 @@ public:
         float bits;
         float mix;
         float lowpass;
-        float bypass;
+        float highpass;
     };
 
     static const std::vector<PresetData>& getPresets();
@@ -79,12 +79,13 @@ private:
     std::vector<float> dcPrevOut;
 
     juce::dsp::StateVariableTPTFilter<float> userLowPassFilter;
+    juce::dsp::StateVariableTPTFilter<float> userHighPassFilter;
 
-    juce::SmoothedValue<float> crushSmooth   { 0.35f };
-    juce::SmoothedValue<float> bitsSmooth    { 0.30f };
-    juce::SmoothedValue<float> mixSmooth     { 1.0f };
-    juce::SmoothedValue<float> lowPassSmooth { 0.0f };
-    juce::SmoothedValue<float> bypassSmooth  { 0.0f };
+    juce::SmoothedValue<float> crushSmooth    { 0.35f };
+    juce::SmoothedValue<float> bitsSmooth     { 0.30f };
+    juce::SmoothedValue<float> mixSmooth      { 1.0f };
+    juce::SmoothedValue<float> lowPassSmooth  { 0.0f };
+    juce::SmoothedValue<float> highPassSmooth { 0.0f };
 
     std::uint32_t ditherSeed = 0x13579BDFu;
     int currentPresetIndex = 0;

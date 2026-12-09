@@ -118,53 +118,6 @@ void drawStreetText (juce::Graphics& g,
     g.setColour (juce::Colours::black);
     g.drawText (text, bounds, justification, false);
 }
-
-struct BypassKnobClickListener final : public juce::MouseListener
-{
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        if (auto* slider = dynamic_cast<juce::Slider*> (e.eventComponent))
-        {
-            if (e.getNumberOfClicks() == 1)
-            {
-                slider->getProperties().set ("bypassStartVal", slider->getValue());
-                slider->getProperties().set ("bypassSkipUp", false);
-            }
-        }
-    }
-
-    void mouseDoubleClick (const juce::MouseEvent& e) override
-    {
-        if (auto* slider = dynamic_cast<juce::Slider*> (e.eventComponent))
-        {
-            const double startVal = static_cast<double> (slider->getProperties().getWithDefault ("bypassStartVal", slider->getValue()));
-            const double target   = (startVal >= 80.0) ? 0.0 : 100.0;
-            slider->getProperties().set ("bypassSkipUp", true);
-            slider->setValue (target, juce::sendNotificationSync);
-        }
-    }
-
-    void mouseUp (const juce::MouseEvent& e) override
-    {
-        if (auto* slider = dynamic_cast<juce::Slider*> (e.eventComponent))
-        {
-            const bool skipUp = static_cast<bool> (slider->getProperties().getWithDefault ("bypassSkipUp", false));
-            slider->getProperties().set ("bypassSkipUp", false);
-
-            if (! skipUp && ! e.mouseWasDraggedSinceMouseDown() && e.getDistanceFromDragStart() < 4)
-            {
-                const double target = (slider->getValue() >= 80.0) ? 0.0 : 100.0;
-                slider->setValue (target, juce::sendNotificationSync);
-            }
-        }
-    }
-};
-
-BypassKnobClickListener& getBypassClickListener()
-{
-    static BypassKnobClickListener instance;
-    return instance;
-}
 } // namespace
 
 //==============================================================================
@@ -406,21 +359,17 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
     };
 
     configureKnob (lowPassKnob);
-    configureKnob (bypassKnob);
+    configureKnob (highPassKnob);
     configureKnob (bitsKnob);
     configureKnob (mixKnob);
     configureKnob (crushKnob);
 
-    // Permite saltar entre 0% y 100% al hacer clic rapido o doble clic en BYPASS ademas de arrastrar
-    bypassKnob.setDoubleClickReturnValue (false, 0.0);
-    bypassKnob.addMouseListener (&getBypassClickListener(), false);
-
     auto& apvts = audioProcessor.getAPVTS();
-    lowPassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "lowpass", lowPassKnob);
-    bypassAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "bypass",  bypassKnob);
-    bitsAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "bits",    bitsKnob);
-    mixAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "mix",     mixKnob);
-    crushAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "crush",   crushKnob);
+    lowPassAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "lowpass",  lowPassKnob);
+    highPassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "highpass", highPassKnob);
+    bitsAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "bits",     bitsKnob);
+    mixAttachment      = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "mix",      mixKnob);
+    crushAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "crush",    crushKnob);
 
     addAndMakeVisible (inputMeter);
     addAndMakeVisible (outputMeter);
@@ -431,11 +380,10 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
 InkrushAudioProcessorEditor::~InkrushAudioProcessorEditor()
 {
     stopTimer();
-    bypassKnob.removeMouseListener (&getBypassClickListener());
     prevPresetButton.setLookAndFeel (nullptr);
     nextPresetButton.setLookAndFeel (nullptr);
     lowPassKnob.setLookAndFeel (nullptr);
-    bypassKnob.setLookAndFeel (nullptr);
+    highPassKnob.setLookAndFeel (nullptr);
     bitsKnob.setLookAndFeel (nullptr);
     mixKnob.setLookAndFeel (nullptr);
     crushKnob.setLookAndFeel (nullptr);
@@ -488,7 +436,7 @@ void InkrushAudioProcessorEditor::timerCallback()
         currentPhase = nextPhase;
         const float sx = static_cast<float> (getWidth())  / static_cast<float> (baseWidth);
         const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
-        repaint (juce::Rectangle<float> (340.0f * sx, 110.0f * sy, 320.0f * sx, 320.0f * sy)
+        repaint (juce::Rectangle<float> (317.5f * sx, 92.0f * sy, 365.0f * sx, 365.0f * sy)
                      .getSmallestIntegerContainer());
     }
 }
@@ -533,21 +481,20 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
     // Titulo superior izquierdo INKRUSH estilo Graffiti / Street Tag nitido en tinta negra solida (sin sombras)
     drawInkrushTitle (g, { 45.0f, 38.0f, 215.0f, 48.0f });
 
-    // Criatura central 100% estatica y con opacidad solida 1.0f (X=340, Y=110, 320x320)
+    // Criatura central 100% estatica y con opacidad solida 1.0f (X=317.5, Y=92, 365x365)
     const auto& creatureImg = faseImages[juce::jlimit (0, 3, currentPhase)];
     if (creatureImg.isValid())
     {
+        const juce::Rectangle<float> creatureBounds (317.5f, 92.0f, 365.0f, 365.0f);
         g.setOpacity (1.0f);
-        g.drawImageWithin (creatureImg,
-                           340, 110, 320, 320,
-                           juce::RectanglePlacement::centred);
+        g.drawImage (creatureImg, creatureBounds, juce::RectanglePlacement::centred);
     }
 
     // Etiquetas urbanas debajo de las perillas
-    drawStreetText (g, "LOW PASS", { 742.0f, 122.0f, 100.0f, 24.0f }, 16.5f, juce::Justification::centred);
-    drawStreetText (g, "BYPASS",   { 846.0f, 122.0f,  92.0f, 24.0f }, 17.0f, juce::Justification::centred);
-    drawStreetText (g, "BITS",     { 220.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
-    drawStreetText (g, "MIX",      { 680.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
+    drawStreetText (g, "LOW PASS",  { 742.0f, 122.0f, 100.0f, 24.0f }, 16.5f, juce::Justification::centred);
+    drawStreetText (g, "HIGH PASS", { 842.0f, 122.0f, 100.0f, 24.0f }, 16.5f, juce::Justification::centred);
+    drawStreetText (g, "BITS",      { 220.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
+    drawStreetText (g, "MIX",       { 680.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
 
     // MIN   CRUSH   MAX debajo de la perilla principal (X=430, Y=510, 140x140)
     drawStreetText (g, "MIN",   { 386.0f, 648.0f, 56.0f, 24.0f }, 16.5f, juce::Justification::centred);
@@ -574,9 +521,9 @@ void InkrushAudioProcessorEditor::resized()
     nextPresetButton.setBounds (scaledBounds (574, 45, 36, 36));
     presetLabel.setFont        (makeStreetFont (24.0f * sy));
 
-    // Esquina superior derecha: LOW PASS (X=760, Y=55, 64x64) y BYPASS (X=860, Y=55, 64x64)
-    lowPassKnob.setBounds (scaledBounds (760, 55, 64, 64));
-    bypassKnob.setBounds  (scaledBounds (860, 55, 64, 64));
+    // Esquina superior derecha: LOW PASS (X=760, Y=55, 64x64) y HIGH PASS (X=860, Y=55, 64x64)
+    lowPassKnob.setBounds  (scaledBounds (760, 55, 64, 64));
+    highPassKnob.setBounds (scaledBounds (860, 55, 64, 64));
 
     // Medidores INT (X=80, Y=240) y OUT (X=900, Y=240) con meterHeight = 105px (32px header + 105px + 12px margen)
     inputMeter.setBounds  (scaledBounds (66,  208, 82, 149));

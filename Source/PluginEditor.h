@@ -86,13 +86,13 @@ private:
 
     // Knobs
     juce::Slider lowPassKnob;
-    juce::Slider bypassKnob;
+    juce::Slider highPassKnob;
     juce::Slider bitsKnob;
     juce::Slider mixKnob;
     juce::Slider crushKnob;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> lowPassAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bypassAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> highPassAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bitsAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> crushAttachment;
