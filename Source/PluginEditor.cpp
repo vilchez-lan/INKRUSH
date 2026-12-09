@@ -940,7 +940,7 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.setOpacity (1.0f);
         g.drawImage (logoImage,
-                     juce::Rectangle<float> (24.0f, 15.0f, 360.0f, 145.0f),
+                     juce::Rectangle<float> (28.0f, 30.0f, 280.0f, 92.0f),
                      juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
     }
 
