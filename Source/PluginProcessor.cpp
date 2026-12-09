@@ -36,8 +36,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout InkrushAudioProcessor::creat
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "bits", 1 },
         "BITS",
-        juce::NormalisableRange<float> (2.0f, 16.0f, 0.1f),
-        10.0f));
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
+        30.0f));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "mix", 1 },
@@ -45,10 +45,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout InkrushAudioProcessor::creat
         juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
         100.0f));
 
-    params.push_back (std::make_unique<juce::AudioParameterBool> (
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID { "lowpass", 1 },
+        "LOW PASS",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
+        0.0f));
+
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "bypass", 1 },
         "BYPASS",
-        false));
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f),
+        0.0f));
 
     return { params.begin(), params.end() };
 }
@@ -56,10 +63,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout InkrushAudioProcessor::creat
 const std::vector<InkrushAudioProcessor::PresetData>& InkrushAudioProcessor::getPresets()
 {
     static const std::vector<PresetData> presets = {
-        { "CLEAN INK",    15.0f, 16.0f,  85.0f, false },
-        { "STREET GRIN",  40.0f, 10.0f, 100.0f, false },
-        { "MANIC SHRED",  70.0f,  7.0f, 100.0f, false },
-        { "INK OVERLOAD", 95.0f,  4.0f, 100.0f, false }
+        { "CLEAN INK",    15.0f,  0.0f,  85.0f,  0.0f, 0.0f },
+        { "STREET GRIN",  40.0f, 45.0f, 100.0f, 10.0f, 0.0f },
+        { "MANIC SHRED",  70.0f, 65.0f, 100.0f, 20.0f, 0.0f },
+        { "INK OVERLOAD", 95.0f, 85.0f, 100.0f, 30.0f, 0.0f }
     };
     return presets;
 }
@@ -79,8 +86,10 @@ void InkrushAudioProcessor::applyPreset (int index)
         param->setValueNotifyingHost (param->convertTo0to1 (p.bits));
     if (auto* param = apvts.getParameter ("mix"))
         param->setValueNotifyingHost (param->convertTo0to1 (p.mix));
+    if (auto* param = apvts.getParameter ("lowpass"))
+        param->setValueNotifyingHost (param->convertTo0to1 (p.lowpass));
     if (auto* param = apvts.getParameter ("bypass"))
-        param->setValueNotifyingHost (p.bypass ? 1.0f : 0.0f);
+        param->setValueNotifyingHost (param->convertTo0to1 (p.bypass));
 }
 
 const juce::String InkrushAudioProcessor::getName() const { return JucePlugin_Name; }
@@ -110,7 +119,7 @@ float InkrushAudioProcessor::nextUniformBipolar() noexcept
     return unit - 0.5f;
 }
 
-void InkrushAudioProcessor::prepareToPlay (double sampleRate, int)
+void InkrushAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = (sampleRate > 0.0) ? sampleRate : 44100.0;
 
@@ -122,20 +131,34 @@ void InkrushAudioProcessor::prepareToPlay (double sampleRate, int)
     dcPrevIn.assign        (static_cast<size_t> (numCh), 0.0f);
     dcPrevOut.assign       (static_cast<size_t> (numCh), 0.0f);
 
-    const float initCrush  = apvts.getRawParameterValue ("crush")->load() / 100.0f;
-    const float initBits   = apvts.getRawParameterValue ("bits")->load();
-    const float initMix    = apvts.getRawParameterValue ("mix")->load() / 100.0f;
-    const float initBypass = (apvts.getRawParameterValue ("bypass")->load() >= 0.5f) ? 1.0f : 0.0f;
+    juce::dsp::ProcessSpec spec;
+    spec.sampleRate       = currentSampleRate;
+    spec.maximumBlockSize = static_cast<juce::uint32> (std::max (1, samplesPerBlock));
+    spec.numChannels      = static_cast<juce::uint32> (numCh);
 
-    crushSmooth.reset  (currentSampleRate, 0.020); // 20 ms
-    bitsSmooth.reset   (currentSampleRate, 0.020); // 20 ms
-    mixSmooth.reset    (currentSampleRate, 0.020); // 20 ms
-    bypassSmooth.reset (currentSampleRate, 0.015); // 15 ms crossfade
+    userLowPassFilter.prepare (spec);
+    userLowPassFilter.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+    userLowPassFilter.setResonance (0.70710678f); // 12 dB/oct Butterworth
+    userLowPassFilter.setCutoffFrequency (std::min (20000.0f, static_cast<float> (currentSampleRate * 0.48)));
+    userLowPassFilter.reset();
 
-    crushSmooth.setCurrentAndTargetValue  (initCrush);
-    bitsSmooth.setCurrentAndTargetValue   (initBits);
-    mixSmooth.setCurrentAndTargetValue    (initMix);
-    bypassSmooth.setCurrentAndTargetValue (initBypass);
+    const float initCrush   = apvts.getRawParameterValue ("crush")->load() / 100.0f;
+    const float initBits    = apvts.getRawParameterValue ("bits")->load() / 100.0f;
+    const float initMix     = apvts.getRawParameterValue ("mix")->load() / 100.0f;
+    const float initLowPass = apvts.getRawParameterValue ("lowpass")->load() / 100.0f;
+    const float initBypass  = (apvts.getRawParameterValue ("bypass")->load() > 50.0f) ? 1.0f : 0.0f;
+
+    crushSmooth.reset   (currentSampleRate, 0.020); // 20 ms
+    bitsSmooth.reset    (currentSampleRate, 0.020); // 20 ms
+    mixSmooth.reset     (currentSampleRate, 0.020); // 20 ms
+    lowPassSmooth.reset (currentSampleRate, 0.020); // 20 ms
+    bypassSmooth.reset  (currentSampleRate, 0.015); // 15 ms crossfade
+
+    crushSmooth.setCurrentAndTargetValue   (initCrush);
+    bitsSmooth.setCurrentAndTargetValue    (initBits);
+    mixSmooth.setCurrentAndTargetValue     (initMix);
+    lowPassSmooth.setCurrentAndTargetValue (initLowPass);
+    bypassSmooth.setCurrentAndTargetValue  (initBypass);
 
     smoothedInDb  = -24.0f;
     smoothedOutDb = -24.0f;
@@ -186,38 +209,47 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         : (smoothedInDb * 0.86f + rawInDb * 0.14f);
     inputLevelDb.store (smoothedInDb, std::memory_order_relaxed);
 
-    const bool bypassed     = apvts.getRawParameterValue ("bypass")->load() >= 0.5f;
-    const float crushTarget = apvts.getRawParameterValue ("crush")->load() / 100.0f;
-    const float bitsTarget  = apvts.getRawParameterValue ("bits")->load();
-    const float mixTarget   = apvts.getRawParameterValue ("mix")->load() / 100.0f;
+    // BYPASS activo al superar el 50%
+    const bool bypassed       = apvts.getRawParameterValue ("bypass")->load() > 50.0f;
+    const float crushTarget   = apvts.getRawParameterValue ("crush")->load() / 100.0f;
+    const float bitsTarget    = apvts.getRawParameterValue ("bits")->load() / 100.0f;
+    const float mixTarget     = apvts.getRawParameterValue ("mix")->load() / 100.0f;
+    const float lowPassTarget = apvts.getRawParameterValue ("lowpass")->load() / 100.0f;
 
-    crushSmooth.setTargetValue  (crushTarget);
-    bitsSmooth.setTargetValue   (bitsTarget);
-    mixSmooth.setTargetValue    (mixTarget);
-    bypassSmooth.setTargetValue (bypassed ? 1.0f : 0.0f);
+    crushSmooth.setTargetValue   (crushTarget);
+    bitsSmooth.setTargetValue    (bitsTarget);
+    mixSmooth.setTargetValue     (mixTarget);
+    lowPassSmooth.setTargetValue (lowPassTarget);
+    bypassSmooth.setTargetValue  (bypassed ? 1.0f : 0.0f);
 
     if (bypassed && ! bypassSmooth.isSmoothing())
     {
         // Audio 100% limpio (dry) una vez completado el crossfade de 15 ms
-        crushSmooth.skip (numSamples);
-        bitsSmooth.skip  (numSamples);
-        mixSmooth.skip   (numSamples);
+        crushSmooth.skip   (numSamples);
+        bitsSmooth.skip    (numSamples);
+        mixSmooth.skip     (numSamples);
+        lowPassSmooth.skip (numSamples);
     }
     else
     {
         const int channelsToProcess = std::min (totalNumOutputChannels, static_cast<int> (holdSamples.size()));
+        const float maxSafeCutoff   = static_cast<float> (currentSampleRate * 0.48);
 
         for (int sample = 0; sample < numSamples; ++sample)
         {
             const float crush       = crushSmooth.getNextValue();
-            const float bits        = bitsSmooth.getNextValue();
+            const float bitsAmount  = bitsSmooth.getNextValue();   // 0.0 = 24-bit limpio, 1.0 = 1-bit max
             const float mix         = mixSmooth.getNextValue();
+            const float lpAmount    = lowPassSmooth.getNextValue(); // 0.0 = 20kHz, 1.0 = 250Hz
             const float bypassBlend = bypassSmooth.getNextValue();
 
             const float drive     = 1.0f + std::pow (crush, 1.45f) * 14.0f;
             const float foldMix   = juce::jlimit (0.0f, 1.0f, (crush - 0.40f) * 1.35f);
             const float rateStep  = juce::jmax (0.045f, 1.0f - std::pow (crush, 1.75f) * 0.88f);
-            const float quantStep = std::pow (2.0f, juce::jlimit (2.0f, 16.0f, bits) - 1.0f);
+
+            // Curva musical de 24-bit (0%) hasta 1-bit (100%)
+            const float effectiveBits = 24.0f * std::pow (1.0f / 24.0f, juce::jlimit (0.0f, 1.0f, bitsAmount));
+            const float quantStep     = std::pow (2.0f, juce::jlimit (1.0f, 24.0f, effectiveBits) - 1.0f);
 
             // Filtro One-Pole Low-Pass dinamico post-crusher segun la frecuencia de muestreo efectiva
             const double effectiveSr = currentSampleRate * static_cast<double> (rateStep);
@@ -226,6 +258,11 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                                                      static_cast<float> (effectiveSr * 0.42 + 1200.0));
             const float lpCoeff      = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * lpCutoffHz
                                                         / static_cast<float> (currentSampleRate));
+
+            // Filtro Low-Pass musical de 12 dB/oct controlado por la perilla LOW PASS (20000 Hz -> 250 Hz)
+            const float userCutoff = juce::jmin (maxSafeCutoff,
+                                                 20000.0f * std::pow (250.0f / 20000.0f, juce::jlimit (0.0f, 1.0f, lpAmount)));
+            userLowPassFilter.setCutoffFrequency (userCutoff);
 
             const float normGain = 1.0f / std::max (0.48f, std::tanh (drive * 0.48f));
 
@@ -259,8 +296,8 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                     sat = sat * (1.0f - foldMix * 0.48f) + folded * (foldMix * 0.52f);
                 }
 
-                // Bitcrusher con dithering triangular (TPDF) sutil + saturacion calida y compensacion
-                if (bits < 15.8f)
+                // Bitcrusher (0% = 24-bit limpio sin alteracion; >0% reduce hasta 1-bit con TPDF dither y tanh calido)
+                if (bitsAmount > 0.002f)
                 {
                     const float tpdf       = nextUniformBipolar() + nextUniformBipolar();
                     const float ditherGate = juce::jlimit (0.0f, 1.0f, std::abs (sat) * 80.0f);
@@ -269,7 +306,7 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                     const float preQuant = sat + tpdf * ditherAmp;
                     const float crushed  = std::round (preQuant * quantStep) / quantStep;
 
-                    const float bitDrive = 1.0f + (16.0f - bits) * 0.045f;
+                    const float bitDrive = 1.0f + bitsAmount * 0.55f;
                     sat = std::tanh (crushed * bitDrive) / std::tanh (bitDrive);
                 }
 
@@ -282,10 +319,13 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
                 dcPrevIn[idx]  = filtered;
                 dcPrevOut[idx] = dcOut;
 
-                // Etapa final musical + Mix Dry/Wet + Crossfade de Bypass de 15 ms
-                const float wet       = std::tanh (dcOut * 1.08f) / std::tanh (1.08f);
-                const float processed = dry * (1.0f - mix) + wet * mix;
-                channelData[sample]   = processed * (1.0f - bypassBlend) + dry * bypassBlend;
+                // Etapa final musical + Mix Dry/Wet + Filtro Low-Pass 12 dB/oct + Crossfade de Bypass 15 ms
+                const float wet      = std::tanh (dcOut * 1.08f) / std::tanh (1.08f);
+                const float mixed    = dry * (1.0f - mix) + wet * mix;
+                float lpSignal       = userLowPassFilter.processSample (ch, mixed);
+                if (lpAmount <= 0.001f)
+                    lpSignal = mixed;
+                channelData[sample]  = lpSignal * (1.0f - bypassBlend) + dry * bypassBlend;
             }
         }
     }

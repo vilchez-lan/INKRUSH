@@ -121,19 +121,6 @@ void InkrushKnobLookAndFeel::drawRotarySlider (juce::Graphics& g,
     drawKnobGraphics (g, bounds, angle);
 }
 
-void InkrushKnobLookAndFeel::drawToggleButton (juce::Graphics& g,
-                                               juce::ToggleButton& button,
-                                               bool,
-                                               bool)
-{
-    const auto bounds = button.getLocalBounds().toFloat();
-    const float angle = button.getToggleState()
-        ? juce::degreesToRadians (135.0f)
-        : 0.0f;
-
-    drawKnobGraphics (g, bounds, angle);
-}
-
 void InkrushKnobLookAndFeel::drawButtonBackground (juce::Graphics&,
                                                    juce::Button&,
                                                    const juce::Colour&,
@@ -283,7 +270,6 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
             const int idx = audioProcessor.getActivePresetIndex();
             if (juce::isPositiveAndBelow (idx, static_cast<int> (presets.size())))
                 presetLabel.setText (presets[static_cast<size_t> (idx)].name, juce::dontSendNotification);
-            bypassButton.repaint();
         };
         addAndMakeVisible (btn);
     };
@@ -296,13 +282,6 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
     presetLabel.setColour (juce::Label::textColourId, juce::Colours::black);
     presetLabel.setFont (makeStreetFont (24.0f));
     addAndMakeVisible (presetLabel);
-
-    // Boton rotatorio BYPASS (ToggleButton + ButtonAttachment)
-    bypassButton.setClickingTogglesState (true);
-    bypassButton.setLookAndFeel (knobLookAndFeel.get());
-    bypassButton.onClick       = [this] { bypassButton.repaint(); repaint(); };
-    bypassButton.onStateChange = [this] { bypassButton.repaint(); };
-    addAndMakeVisible (bypassButton);
 
     // Configuracion de perillas (-150 deg a +150 deg)
     const float startRad = juce::degreesToRadians (-150.0f);
@@ -317,17 +296,18 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
         addAndMakeVisible (slider);
     };
 
+    configureKnob (lowPassKnob);
+    configureKnob (bypassKnob);
     configureKnob (bitsKnob);
     configureKnob (mixKnob);
     configureKnob (crushKnob);
 
     auto& apvts = audioProcessor.getAPVTS();
-    bypassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, "bypass", bypassButton);
-    bitsAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "bits",   bitsKnob);
-    mixAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "mix",    mixKnob);
-    crushAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "crush",  crushKnob);
-
-    lastBypassState = apvts.getRawParameterValue ("bypass")->load() >= 0.5f;
+    lowPassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "lowpass", lowPassKnob);
+    bypassAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "bypass",  bypassKnob);
+    bitsAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "bits",    bitsKnob);
+    mixAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "mix",     mixKnob);
+    crushAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "crush",   crushKnob);
 
     addAndMakeVisible (inputMeter);
     addAndMakeVisible (outputMeter);
@@ -340,7 +320,8 @@ InkrushAudioProcessorEditor::~InkrushAudioProcessorEditor()
     stopTimer();
     prevPresetButton.setLookAndFeel (nullptr);
     nextPresetButton.setLookAndFeel (nullptr);
-    bypassButton.setLookAndFeel (nullptr);
+    lowPassKnob.setLookAndFeel (nullptr);
+    bypassKnob.setLookAndFeel (nullptr);
     bitsKnob.setLookAndFeel (nullptr);
     mixKnob.setLookAndFeel (nullptr);
     crushKnob.setLookAndFeel (nullptr);
@@ -379,15 +360,7 @@ void InkrushAudioProcessorEditor::timerCallback()
     inputMeter.setLevelDb  (audioProcessor.getInputLevelDb());
     outputMeter.setLevelDb (audioProcessor.getOutputLevelDb());
 
-    auto& apvts = audioProcessor.getAPVTS();
-    const bool bypassNow = apvts.getRawParameterValue ("bypass")->load() >= 0.5f;
-    if (bypassNow != lastBypassState)
-    {
-        lastBypassState = bypassNow;
-        bypassButton.repaint();
-    }
-
-    const float crushVal = apvts.getRawParameterValue ("crush")->load();
+    const float crushVal = audioProcessor.getAPVTS().getRawParameterValue ("crush")->load();
 
     // Corte limpio estilo animacion 2D / comic sin parpadeos ni vibracion
     int nextPhase = 0;
@@ -408,7 +381,8 @@ void InkrushAudioProcessorEditor::timerCallback()
 
 void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colours::white);
+    // Fondo negro solido para evitar puntas blancas en las esquinas de la ventana del DAW
+    g.fillAll (juce::Colours::black);
     g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
 
     // Escalado proporcional desde coordenadas logicas 1000 x 700 al tamano actual de ventana
@@ -416,18 +390,30 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
     const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
     g.addTransform (juce::AffineTransform::scale (sx, sy));
 
-    if (fondoWhiteImg.isValid())
-        g.drawImageWithin (fondoWhiteImg, 0, 0, baseWidth, baseHeight, juce::RectanglePlacement::stretchToFit);
+    // Area interior blanca con esquinas suavemente redondeadas (radio 22.0f)
+    juce::Path innerRoundedPath;
+    innerRoundedPath.addRoundedRectangle (8.0f, 8.0f, 984.0f, 684.0f, 22.0f);
 
-    // Capa inferior CITY.png cubriendo el 100% del ancho logico (X=0..1000) y anclada abajo
-    if (cityImg.isValid() && cityImg.getWidth() > 0)
     {
-        const float cityHeight = 1000.0f * static_cast<float> (cityImg.getHeight())
-                                 / static_cast<float> (cityImg.getWidth());
-        const float cityY      = 700.0f - cityHeight;
-        g.drawImage (cityImg,
-                     0.0f, cityY, 1000.0f, cityHeight,
-                     0, 0, cityImg.getWidth(), cityImg.getHeight());
+        juce::Graphics::ScopedSaveState clippedState (g);
+        g.reduceClipRegion (innerRoundedPath);
+
+        g.setColour (juce::Colours::white);
+        g.fillPath (innerRoundedPath);
+
+        if (fondoWhiteImg.isValid())
+            g.drawImageWithin (fondoWhiteImg, 0, 0, baseWidth, baseHeight, juce::RectanglePlacement::stretchToFit);
+
+        // Capa inferior CITY.png cubriendo el 100% del ancho logico (X=0..1000), recortada a las curvas internas
+        if (cityImg.isValid() && cityImg.getWidth() > 0)
+        {
+            const float cityHeight = 1000.0f * static_cast<float> (cityImg.getHeight())
+                                     / static_cast<float> (cityImg.getWidth());
+            const float cityY      = 700.0f - cityHeight;
+            g.drawImage (cityImg,
+                         0.0f, cityY, 1000.0f, cityHeight,
+                         0, 0, cityImg.getWidth(), cityImg.getHeight());
+        }
     }
 
     // Titulo superior izquierdo INKRUSH (X=45, Y=42) estilo Graffiti / Street Ink
@@ -444,18 +430,15 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
     }
 
     // Etiquetas urbanas debajo de las perillas
-    drawStreetText (g, "BYPASS", { 846.0f, 122.0f,  92.0f, 24.0f }, 17.0f, juce::Justification::centred);
-    drawStreetText (g, "BITS",   { 220.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
-    drawStreetText (g, "MIX",    { 680.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
+    drawStreetText (g, "LOW PASS", { 742.0f, 122.0f, 100.0f, 24.0f }, 16.5f, juce::Justification::centred);
+    drawStreetText (g, "BYPASS",   { 846.0f, 122.0f,  92.0f, 24.0f }, 17.0f, juce::Justification::centred);
+    drawStreetText (g, "BITS",     { 220.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
+    drawStreetText (g, "MIX",      { 680.0f, 464.0f, 100.0f, 24.0f }, 17.5f, juce::Justification::centred);
 
     // MIN   CRUSH   MAX debajo de la perilla principal (X=430, Y=510, 140x140)
     drawStreetText (g, "MIN",   { 386.0f, 648.0f, 56.0f, 24.0f }, 16.5f, juce::Justification::centred);
     drawStreetText (g, "CRUSH", { 454.0f, 650.0f, 92.0f, 24.0f }, 18.0f, juce::Justification::centred);
     drawStreetText (g, "MAX",   { 558.0f, 648.0f, 56.0f, 24.0f }, 16.5f, juce::Justification::centred);
-
-    // Marco negro solido y recto sobre los 4 bordes exteriores del lienzo 1000x700 (sin esquinas redondeadas)
-    g.setColour (juce::Colours::black);
-    g.drawRect (0.0f, 0.0f, 1000.0f, 700.0f, 10.0f);
 }
 
 void InkrushAudioProcessorEditor::resized()
@@ -477,8 +460,9 @@ void InkrushAudioProcessorEditor::resized()
     nextPresetButton.setBounds (scaledBounds (574, 45, 36, 36));
     presetLabel.setFont        (makeStreetFont (24.0f * sy));
 
-    // Esquina superior derecha BYPASS (X=860, Y=55, 64x64)
-    bypassButton.setBounds (scaledBounds (860, 55, 64, 64));
+    // Esquina superior derecha: LOW PASS (X=760, Y=55, 64x64) y BYPASS (X=860, Y=55, 64x64)
+    lowPassKnob.setBounds (scaledBounds (760, 55, 64, 64));
+    bypassKnob.setBounds  (scaledBounds (860, 55, 64, 64));
 
     // Medidores INT (X=80, Y=240) y OUT (X=900, Y=240) con meterHeight = 105px (32px header + 105px + 12px margen)
     inputMeter.setBounds  (scaledBounds (66,  208, 82, 149));

@@ -16,11 +16,6 @@ public:
                            float rotaryEndAngle,
                            juce::Slider& slider) override;
 
-    void drawToggleButton (juce::Graphics& g,
-                           juce::ToggleButton& button,
-                           bool shouldDrawButtonAsHighlighted,
-                           bool shouldDrawButtonAsDown) override;
-
     void drawButtonBackground (juce::Graphics& g,
                                juce::Button& button,
                                const juce::Colour& backgroundColour,
@@ -89,13 +84,15 @@ private:
     juce::Label presetLabel;
     juce::TextButton nextPresetButton { ">" };
 
-    // Controls
-    juce::ToggleButton bypassButton;
+    // Knobs
+    juce::Slider lowPassKnob;
+    juce::Slider bypassKnob;
     juce::Slider bitsKnob;
     juce::Slider mixKnob;
     juce::Slider crushKnob;
 
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> lowPassAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bypassAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> bitsAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> mixAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> crushAttachment;
@@ -104,9 +101,8 @@ private:
     InkLevelMeter inputMeter  { InkLevelMeter::Side::LeftInput };
     InkLevelMeter outputMeter { InkLevelMeter::Side::RightOutput };
 
-    // Solid 2D comic-style creature phase index (0..3) and bypass state cache
+    // Solid 2D comic-style creature phase index (0..3)
     int currentPhase = 0;
-    bool lastBypassState = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InkrushAudioProcessorEditor)
 };
