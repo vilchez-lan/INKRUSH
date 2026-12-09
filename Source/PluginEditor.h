@@ -167,7 +167,7 @@ private:
     InkShockwave shockwaves[maxShockwaves];
     int shockwaveCooldown = 0;
 
-    // Solid 2D comic-style creature phase index (0..3) and circular ink wave state
+    // Solid 2D comic-style creature phase index (0..3) and expanding ink shockwave state
     int currentPhase = 0;
     float auraEnergy = 0.0f;
     float prevNormDb = 0.0f;

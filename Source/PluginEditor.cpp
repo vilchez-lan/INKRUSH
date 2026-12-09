@@ -914,8 +914,8 @@ void InkrushAudioProcessorEditor::timerCallback()
     const float deltaDb = normDb - prevNormDb;
     prevNormDb = normDb;
 
-    if ((deltaDb > 0.08f && normDb > 0.15f && shockwaveCooldown == 0)
-        || (normDb > 0.72f && shockwaveCooldown == 0))
+    if ((deltaDb > 0.05f && normDb > 0.10f && shockwaveCooldown == 0)
+        || (normDb > 0.35f && shockwaveCooldown == 0))
     {
         int slot = 0;
         float maxProg = -1.0f;
@@ -935,9 +935,9 @@ void InkrushAudioProcessorEditor::timerCallback()
 
         shockwaves[slot].active    = true;
         shockwaves[slot].progress  = 0.0f;
-        shockwaves[slot].strength  = juce::jlimit (0.40f, 1.0f, normDb);
+        shockwaves[slot].strength  = juce::jlimit (0.35f, 1.0f, normDb);
         shockwaves[slot].seedAngle = auraTime;
-        shockwaveCooldown = 8;
+        shockwaveCooldown = 9;
     }
 
     bool anyShockwaveActive = false;
@@ -947,7 +947,7 @@ void InkrushAudioProcessorEditor::timerCallback()
         if (shockwaves[i].active)
         {
             anyShockwaveActive = true;
-            shockwaves[i].progress += 0.028f;
+            shockwaves[i].progress += 0.025f;
             if (shockwaves[i].progress >= 1.0f)
             {
                 shockwaves[i].active   = false;
@@ -960,7 +960,7 @@ void InkrushAudioProcessorEditor::timerCallback()
     const bool isActiveNow = (auraEnergy > 0.001f) || anyShockwaveActive;
     if (isActiveNow)
     {
-        auraTime += 0.055f + 0.065f * auraEnergy;
+        auraTime += 0.060f + 0.080f * auraEnergy;
         if (auraTime > juce::MathConstants<float>::twoPi * 100.0f)
             auraTime -= juce::MathConstants<float>::twoPi * 100.0f;
     }
@@ -969,7 +969,7 @@ void InkrushAudioProcessorEditor::timerCallback()
     {
         const float sx = static_cast<float> (getWidth())  / static_cast<float> (baseWidth);
         const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
-        repaint (juce::Rectangle<float> (280.0f * sx, 54.0f * sy, 440.0f * sx, 440.0f * sy)
+        repaint (juce::Rectangle<float> (266.0f * sx, 40.0f * sy, 468.0f * sx, 468.0f * sy)
                      .getSmallestIntegerContainer());
     }
 }
@@ -1021,49 +1021,11 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
                      juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
     }
 
-    // Criatura central 100% estatica con Ondas Circulares de Tinta reactivas al audio detras
+    // Criatura central 100% estatica con Ondas Expansivas Organicas (Shockwave Rings) detras
     const juce::Rectangle<float> creatureBounds (317.5f, 92.0f, 365.0f, 365.0f);
     const auto center = creatureBounds.getCentre();
 
-    // 1) Anillo base reactivo (radio 108 px -> 155 px, grosor 1.2f -> 2.4f px, modulacion sinusoidal suave)
-    if (auraEnergy > 0.001f)
-    {
-        constexpr int ringPts = 64;
-        const float baseRadius = 108.0f + auraEnergy * 47.0f; // 108 px -> 155 px
-        const float strokeW    = 1.2f + auraEnergy * 1.2f;    // 1.2f -> 2.4f px
-        const float baseAlpha  = juce::jlimit (0.0f, 0.55f, auraEnergy * 0.55f);
-
-        juce::Point<float> pts[ringPts];
-        for (int k = 0; k < ringPts; ++k)
-        {
-            const float theta = (static_cast<float> (k) / static_cast<float> (ringPts))
-                                * juce::MathConstants<float>::twoPi;
-
-            // Deformacion sinusoidal muy sutil tipo onda de sonido analogica suave
-            const float analogWave = 1.0f + (0.018f * auraEnergy)
-                                            * (0.65f * std::sin (theta * 3.0f + auraTime * 1.4f)
-                                               + 0.35f * std::cos (theta * 5.0f - auraTime * 2.1f));
-
-            const float r = baseRadius * analogWave;
-            pts[k] = { center.x + std::cos (theta) * r,
-                       center.y + std::sin (theta) * r };
-        }
-
-        juce::Path baseRingPath;
-        baseRingPath.startNewSubPath ((pts[ringPts - 1] + pts[0]) * 0.5f);
-        for (int k = 0; k < ringPts; ++k)
-        {
-            const auto& curr = pts[k];
-            const auto& next = pts[(k + 1) % ringPts];
-            baseRingPath.quadraticTo (curr, (curr + next) * 0.5f);
-        }
-        baseRingPath.closeSubPath();
-
-        g.setColour (juce::Colours::black.withAlpha (baseAlpha));
-        g.strokePath (baseRingPath, juce::PathStrokeType (strokeW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    }
-
-    // 2) Ondas expansivas circulares (Shockwave Rings, 110 px -> 205 px, alpha 0.40f -> 0.0f)
+    // Unicamente ondas expansivas en tinta negra que nacen detras de la criatura y se desvanecen (alpha 0.38f -> 0.0f)
     for (int i = 0; i < maxShockwaves; ++i)
     {
         const auto& sw = shockwaves[i];
@@ -1072,20 +1034,29 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
 
         const float t     = juce::jlimit (0.0f, 1.0f, sw.progress);
         const float eased = 1.0f - (1.0f - t) * (1.0f - t);
-        const float rad   = 110.0f + eased * 95.0f; // 110 px -> 205 px
-        const float alpha = juce::jlimit (0.0f, 0.40f, (1.0f - t) * (1.0f - t) * 0.40f * sw.strength);
+        const float rad   = 98.0f + eased * 110.0f; // 98 px -> 208 px
+        const float alpha = juce::jlimit (0.0f, 0.38f, (1.0f - t) * (1.0f - t) * 0.38f * sw.strength);
 
         if (alpha <= 0.002f)
             continue;
 
-        constexpr int wavePts = 64;
+        // Deformacion organica multi-armonica proporcional a auraEnergy
+        const float liveModAmp = 0.018f + 0.068f * juce::jlimit (0.0f, 1.0f, std::max (auraEnergy, sw.strength * 0.65f));
+
+        constexpr int wavePts = 72;
         juce::Point<float> pts[wavePts];
         for (int k = 0; k < wavePts; ++k)
         {
-            const float theta  = (static_cast<float> (k) / static_cast<float> (wavePts))
-                                 * juce::MathConstants<float>::twoPi;
-            const float ripple = 1.0f + 0.010f * std::sin (theta * 4.0f + sw.seedAngle);
-            const float r = rad * ripple;
+            const float theta = (static_cast<float> (k) / static_cast<float> (wavePts))
+                                * juce::MathConstants<float>::twoPi;
+
+            const float harmonic1 = std::sin (theta * 3.0f + auraTime * 1.35f + sw.seedAngle);
+            const float harmonic2 = std::cos (theta * 5.0f - auraTime * 1.95f + sw.seedAngle * 0.7f);
+            const float harmonic3 = std::sin (theta * 8.0f + auraTime * 2.65f - sw.seedAngle * 1.3f);
+
+            const float ripple = 1.0f + liveModAmp * (0.48f * harmonic1 + 0.32f * harmonic2 + 0.20f * harmonic3);
+            const float r      = rad * ripple;
+
             pts[k] = { center.x + std::cos (theta) * r,
                        center.y + std::sin (theta) * r };
         }
@@ -1100,7 +1071,7 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
         }
         waveRingPath.closeSubPath();
 
-        const float strokeW = 1.8f - 0.7f * t;
+        const float strokeW = 1.9f - 0.8f * t + 0.6f * auraEnergy;
         g.setColour (juce::Colours::black.withAlpha (alpha));
         g.strokePath (waveRingPath, juce::PathStrokeType (strokeW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
