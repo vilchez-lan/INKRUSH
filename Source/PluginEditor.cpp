@@ -397,8 +397,8 @@ void InkAboutOverlay::paint (juce::Graphics& g)
 
     // Titulo del modal
     g.setFont (makeStreetFont (19.5f));
-    g.drawFittedText (juce::String::fromUTF8 ("INKRUSH v1.0.0 \xe2\x80\x94 CREATED BY BIRCHEZ"),
-                      static_cast<int> (contentX), 96, static_cast<int> (contentW - 205.0f), 32,
+    g.drawFittedText (juce::String::fromUTF8 ("INKRUSH v1.0.0 \xe2\x80\x94 CREATED BY VILCHEZ \xc2\xa9 2026"),
+                      static_cast<int> (contentX), 96, static_cast<int> (contentW - 150.0f), 32,
                       juce::Justification::centredLeft, 1);
 
     // Linea divisoria superior
@@ -443,11 +443,11 @@ void InkAboutOverlay::paint (juce::Graphics& g)
     cursorY = drawSectionHeader (juce::String::fromUTF8 ("AUTOR" "\xc3\x8d" "A / AUTHORSHIP"), cursorY);
     cursorY = drawBodyParagraph (
         "ES: ",
-        juce::String::fromUTF8 ("Plugin creado, dise" "\xc3\xb1" "ado y desarrollado originalmente por Birchez \xc2\xa9 2026. Todos los derechos reservados."),
+        juce::String::fromUTF8 ("Plugin creado, dise" "\xc3\xb1" "ado y desarrollado originalmente por Vilchez \xc2\xa9 2026. Todos los derechos reservados."),
         cursorY, 13.5f);
     cursorY = drawBodyParagraph (
         "EN: ",
-        juce::String::fromUTF8 ("Plugin originally created, designed, and developed by Birchez \xc2\xa9 2026. All rights reserved."),
+        juce::String::fromUTF8 ("Plugin originally created, designed, and developed by Vilchez \xc2\xa9 2026. All rights reserved."),
         cursorY, 13.5f);
 
     // Separador sutil
@@ -466,7 +466,7 @@ void InkAboutOverlay::paint (juce::Graphics& g)
 
     cursorY = drawBodyParagraph (
         "2. Propiedad Intelectual / Intellectual Property: ",
-        juce::String::fromUTF8 ("El arte, dise" "\xc3\xb1" "o visual, logotipo, c" "\xc3\xb3" "digo fuente y marca INKRUSH son propiedad exclusiva de Birchez. / Artwork, visual design, logo, source code, and the INKRUSH brand are the exclusive property of Birchez."),
+        juce::String::fromUTF8 ("El arte, dise" "\xc3\xb1" "o visual, logotipo, c" "\xc3\xb3" "digo fuente y marca INKRUSH son propiedad exclusiva de Vilchez. / Artwork, visual design, logo, source code, and the INKRUSH brand are the exclusive property of Vilchez."),
         cursorY, 12.8f);
 
     cursorY = drawBodyParagraph (
@@ -485,9 +485,9 @@ void InkAboutOverlay::resized()
     const float sx = static_cast<float> (getWidth())  / static_cast<float> (baseWidth);
     const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
 
-    closeButton.setBounds (juce::roundToInt (674.0f * sx),
+    closeButton.setBounds (juce::roundToInt (730.0f * sx),
                            juce::roundToInt (96.0f  * sy),
-                           juce::roundToInt (188.0f * sx),
+                           juce::roundToInt (132.0f * sx),
                            juce::roundToInt (32.0f  * sy));
 }
 
@@ -523,7 +523,14 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
 
     setSize (baseWidth, baseHeight);
 
-    logoImage       = loadAssetImage ("LOGOINKRUSH.png");
+    logoImage = loadAssetImage ("LOGOINKRUSH.png");
+    if (logoImage.isValid())
+    {
+        const auto contentBounds = logoImage.getBoundsOfContent();
+        if (! contentBounds.isEmpty())
+            logoImage = logoImage.getClippedImage (contentBounds);
+    }
+
     fondoWhiteImg   = loadAssetImage ("fondo-white.png");
     cityImg         = loadAssetImage ("city.png");
     faseImages[0]   = loadAssetImage ("fase-1.png");
@@ -546,11 +553,6 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
         btn.setLookAndFeel (knobLookAndFeel.get());
         addAndMakeVisible (btn);
     };
-
-    setupHeaderBtn (logoInfoButton);
-    logoInfoButton.setButtonText ({});
-    logoInfoButton.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-    logoInfoButton.onClick = [this] { showAboutModal(); };
 
     setupHeaderBtn (prevPresetButton);
     setupHeaderBtn (presetMenuButton);
@@ -619,7 +621,6 @@ InkrushAudioProcessorEditor::~InkrushAudioProcessorEditor()
     }
 
     aboutOverlay.reset();
-    logoInfoButton.setLookAndFeel (nullptr);
     prevPresetButton.setLookAndFeel (nullptr);
     presetMenuButton.setLookAndFeel (nullptr);
     nextPresetButton.setLookAndFeel (nullptr);
@@ -670,7 +671,7 @@ void InkrushAudioProcessorEditor::showPresetMenu()
     }
     menu.addSubMenu ("FACTORY", factoryMenu);
 
-    // USER Submenu (Documents/Birchez/INKRUSH/Presets)
+    // USER Submenu
     juce::PopupMenu userMenu;
     const auto userFiles = audioProcessor.getUserPresetFiles();
 
@@ -698,6 +699,8 @@ void InkrushAudioProcessorEditor::showPresetMenu()
     }
 
     menu.addSubMenu ("USER", userMenu);
+    menu.addSeparator();
+    menu.addItem (2, "TERMS & INFO");
 
     juce::Component::SafePointer<InkrushAudioProcessorEditor> safeThis (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetMenuButton),
@@ -709,6 +712,10 @@ void InkrushAudioProcessorEditor::showPresetMenu()
                             if (result == 1)
                             {
                                 safeThis->showSavePresetDialog();
+                            }
+                            else if (result == 2)
+                            {
+                                safeThis->showAboutModal();
                             }
                             else if (result >= 100 && result < 1000)
                             {
@@ -896,23 +903,14 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
         }
     }
 
-    // Logotipo personalizado LOGOINKRUSH.png agrandado en la esquina superior izquierda + icono discreto (i)
+    // Logotipo personalizado LOGOINKRUSH.png recortado y agrandado en la esquina superior izquierda
     if (logoImage.isValid())
     {
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.setOpacity (1.0f);
         g.drawImage (logoImage,
-                     juce::Rectangle<float> (24.0f, 12.0f, 330.0f, 130.0f),
+                     juce::Rectangle<float> (24.0f, 15.0f, 360.0f, 145.0f),
                      juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
-    }
-
-    // Icono discreto (i) en tinta negra junto al logo
-    {
-        const juce::Rectangle<float> infoCircle (350.0f, 54.0f, 17.0f, 17.0f);
-        g.setColour (juce::Colours::black);
-        g.drawEllipse (infoCircle, 1.5f);
-        g.setFont (makeStreetFont (12.0f));
-        g.drawText ("i", infoCircle, juce::Justification::centred, false);
     }
 
     // Criatura central 100% estatica y con opacidad solida 1.0f (X=317.5, Y=92, 365x365)
@@ -951,9 +949,6 @@ void InkrushAudioProcessorEditor::resized()
                  juce::roundToInt (static_cast<float> (w) * sx),
                  juce::roundToInt (static_cast<float> (h) * sy) };
     };
-
-    // Zona interactiva sobre el logo e icono (i)
-    logoInfoButton.setBounds (scaledBounds (24, 12, 344, 130));
 
     // Centro superior < PRESET > (centrado en X=500, Y=45)
     prevPresetButton.setBounds (scaledBounds (370, 45, 36, 36));

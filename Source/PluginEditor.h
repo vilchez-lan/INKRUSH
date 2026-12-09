@@ -91,7 +91,7 @@ private:
     static constexpr int baseWidth  = 1000;
     static constexpr int baseHeight = 700;
 
-    juce::TextButton closeButton { "[ X ] CLOSE / CERRAR" };
+    juce::TextButton closeButton { "[ X ] CLOSE" };
 };
 
 class InkrushAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -126,9 +126,6 @@ private:
     juce::Image perillaImg;
 
     std::unique_ptr<InkrushKnobLookAndFeel> knobLookAndFeel;
-
-    // Logo & Info Modal Hotspot
-    juce::TextButton logoInfoButton;
 
     // Preset selector: < PRESET >
     juce::TextButton prevPresetButton { "<" };

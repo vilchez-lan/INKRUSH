@@ -17,7 +17,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(INKRUSH
-    COMPANY_NAME "Birchez"
+    COMPANY_NAME "Vilchez"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE

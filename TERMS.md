@@ -1,9 +1,9 @@
-# INKRUSH v1.0.0 — CREATED BY BIRCHEZ
+# INKRUSH v1.0.0 — CREATED BY VILCHEZ © 2026
 
 ## Autoría / Authorship
 
-- **ES:** Plugin creado, diseñado y desarrollado originalmente por **Birchez** © 2026. Todos los derechos reservados.
-- **EN:** Plugin originally created, designed, and developed by **Birchez** © 2026. All rights reserved.
+- **ES:** Plugin creado, diseñado y desarrollado originalmente por **Vilchez** © 2026. Todos los derechos reservados.
+- **EN:** Plugin originally created, designed, and developed by **Vilchez** © 2026. All rights reserved.
 
 ---
 
@@ -14,8 +14,8 @@
    - **EN:** Free to use in personal and commercial music productions without additional royalties.
 
 2. **Propiedad Intelectual / Intellectual Property:**
-   - **ES:** El arte, diseño visual, logotipo, código fuente y marca **INKRUSH** son propiedad exclusiva de **Birchez**.
-   - **EN:** Artwork, visual design, logo, source code, and the **INKRUSH** brand are the exclusive property of **Birchez**.
+   - **ES:** El arte, diseño visual, logotipo, código fuente y marca **INKRUSH** son propiedad exclusiva de **Vilchez**.
+   - **EN:** Artwork, visual design, logo, source code, and the **INKRUSH** brand are the exclusive property of **Vilchez**.
 
 3. **Restricciones / Restrictions:**
    - **ES:** Prohibida su reventa, distribución no autorizada, alquiler o ingeniería inversa.
