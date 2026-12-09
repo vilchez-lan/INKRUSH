@@ -47,6 +47,9 @@ public:
     void resized() override;
 
 private:
+    static constexpr int baseWidth  = 1000;
+    static constexpr int baseHeight = 700;
+
     void timerCallback() override;
     juce::Image loadAssetImage (const juce::String& fileName) const;
 
