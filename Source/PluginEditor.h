@@ -155,8 +155,9 @@ private:
     // Bilingual Authorship & Terms Modal Overlay
     std::unique_ptr<InkAboutOverlay> aboutOverlay;
 
-    // Solid 2D comic-style creature phase index (0..3)
+    // Solid 2D comic-style creature phase index (0..3) and audio-reactive aura level (0..1)
     int currentPhase = 0;
+    float auraEnergy = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InkrushAudioProcessorEditor)
 };

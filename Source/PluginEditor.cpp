@@ -874,8 +874,11 @@ juce::Image InkrushAudioProcessorEditor::loadAssetImage (const juce::String& fil
 
 void InkrushAudioProcessorEditor::timerCallback()
 {
-    inputMeter.setLevelDb  (audioProcessor.getInputLevelDb());
-    outputMeter.setLevelDb (audioProcessor.getOutputLevelDb());
+    const float inDb  = audioProcessor.getInputLevelDb();
+    const float outDb = audioProcessor.getOutputLevelDb();
+
+    inputMeter.setLevelDb  (inDb);
+    outputMeter.setLevelDb (outDb);
     syncPresetButtonText();
 
     const float crushVal = audioProcessor.getAPVTS().getRawParameterValue ("crush")->load();
@@ -887,12 +890,28 @@ void InkrushAudioProcessorEditor::timerCallback()
     else if (crushVal >= 25.0f) nextPhase = 1;
     else                        nextPhase = 0;
 
-    if (nextPhase != currentPhase)
+    const bool phaseChanged = (nextPhase != currentPhase);
+    currentPhase = nextPhase;
+
+    // Aura reactiva a cualquier audio (silencio / <= -45 dB -> 0.0f, ataque rapido y caida suave a 60 FPS)
+    const float maxDb      = std::max (inDb, outDb);
+    const float normDb     = (maxDb <= -23.8f)
+        ? 0.0f
+        : std::pow (juce::jlimit (0.0f, 1.0f, (maxDb + 24.0f) / 24.0f), 0.65f);
+    const float smoothCoef = (normDb > auraEnergy) ? 0.50f : 0.14f;
+    float nextAuraEnergy   = auraEnergy + (normDb - auraEnergy) * smoothCoef;
+    if (nextAuraEnergy < 0.004f && normDb <= 0.0f)
+        nextAuraEnergy = 0.0f;
+
+    const bool auraChanged = (std::abs (nextAuraEnergy - auraEnergy) > 0.002f)
+                             || (nextAuraEnergy == 0.0f && auraEnergy > 0.0f);
+    auraEnergy = nextAuraEnergy;
+
+    if (phaseChanged || auraChanged)
     {
-        currentPhase = nextPhase;
         const float sx = static_cast<float> (getWidth())  / static_cast<float> (baseWidth);
         const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
-        repaint (juce::Rectangle<float> (317.5f * sx, 92.0f * sy, 365.0f * sx, 365.0f * sy)
+        repaint (juce::Rectangle<float> (300.0f * sx, 74.0f * sy, 400.0f * sx, 400.0f * sy)
                      .getSmallestIntegerContainer());
     }
 }
@@ -934,21 +953,45 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
         }
     }
 
-    // Logotipo personalizado LOGOINKRUSH.png recortado y agrandado en la esquina superior izquierda
+    // Logotipo personalizado LOGOINKRUSH.png mediano alineado a la altura de < PRESET >
     if (logoImage.isValid())
     {
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.setOpacity (1.0f);
         g.drawImage (logoImage,
-                     juce::Rectangle<float> (28.0f, 30.0f, 280.0f, 92.0f),
+                     juce::Rectangle<float> (32.0f, 42.0f, 215.0f, 64.0f),
                      juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
     }
 
-    // Criatura central 100% estatica y con opacidad solida 1.0f (X=317.5, Y=92, 365x365)
+    // Criatura central 100% estatica (con resplandor / luz negra radial reactiva al audio detras)
+    const juce::Rectangle<float> creatureBounds (317.5f, 92.0f, 365.0f, 365.0f);
+
+    if (auraEnergy > 0.001f)
+    {
+        const auto center       = creatureBounds.getCentre();
+        const float auraRadius  = 90.0f + auraEnergy * 105.0f; // 90 px -> 195 px
+        const float centerAlpha = juce::jlimit (0.0f, 0.42f, auraEnergy * 0.42f);
+
+        juce::ColourGradient auraGradient (
+            juce::Colours::black.withAlpha (centerAlpha),
+            center.x, center.y,
+            juce::Colours::black.withAlpha (0.0f),
+            center.x + auraRadius, center.y,
+            true);
+
+        auraGradient.addColour (0.45, juce::Colours::black.withAlpha (centerAlpha * 0.65f));
+        auraGradient.addColour (0.78, juce::Colours::black.withAlpha (centerAlpha * 0.20f));
+
+        g.setGradientFill (auraGradient);
+        g.fillEllipse (center.x - auraRadius,
+                       center.y - auraRadius,
+                       auraRadius * 2.0f,
+                       auraRadius * 2.0f);
+    }
+
     const auto& creatureImg = faseImages[juce::jlimit (0, 3, currentPhase)];
     if (creatureImg.isValid())
     {
-        const juce::Rectangle<float> creatureBounds (317.5f, 92.0f, 365.0f, 365.0f);
         g.setOpacity (1.0f);
         g.drawImage (creatureImg, creatureBounds, juce::RectanglePlacement::centred);
     }
