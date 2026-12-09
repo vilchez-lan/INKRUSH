@@ -167,12 +167,11 @@ private:
     InkShockwave shockwaves[maxShockwaves];
     int shockwaveCooldown = 0;
 
-    // Solid 2D comic-style creature phase index (0..3) and Manga/Ink aura state
-    int currentPhase   = 0;
-    float auraEnergy   = 0.0f;
-    float prevNormDb   = 0.0f;
-    float auraTime     = 0.0f;
-    float crushAmount  = 0.35f;
+    // Solid 2D comic-style creature phase index (0..3) and circular ink wave state
+    int currentPhase = 0;
+    float auraEnergy = 0.0f;
+    float prevNormDb = 0.0f;
+    float auraTime   = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InkrushAudioProcessorEditor)
 };

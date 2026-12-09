@@ -881,10 +881,7 @@ void InkrushAudioProcessorEditor::timerCallback()
     outputMeter.setLevelDb (outDb);
     syncPresetButtonText();
 
-    const float crushVal    = audioProcessor.getAPVTS().getRawParameterValue ("crush")->load();
-    const float nextCrush   = juce::jlimit (0.0f, 1.0f, crushVal / 100.0f);
-    const bool crushChanged = (std::abs (nextCrush - crushAmount) > 0.002f);
-    crushAmount = nextCrush;
+    const float crushVal = audioProcessor.getAPVTS().getRawParameterValue ("crush")->load();
 
     // Corte limpio estilo animacion 2D / comic sin parpadeos ni vibracion
     int nextPhase = 0;
@@ -896,7 +893,7 @@ void InkrushAudioProcessorEditor::timerCallback()
     const bool phaseChanged = (nextPhase != currentPhase);
     currentPhase = nextPhase;
 
-    // Nivel de energia de audio (silencio / <= -45 dB -> 0.0f, ataque rapido y caida suave a 60 FPS)
+    // Envolvente de audio suavizada a 60 FPS (silencio / <= -45 dB -> 0.0f)
     const float maxDb = std::max (inDb, outDb);
     const float normDb = (maxDb <= -23.8f)
         ? 0.0f
@@ -910,7 +907,7 @@ void InkrushAudioProcessorEditor::timerCallback()
     const bool wasActive = (auraEnergy > 0.001f);
     auraEnergy = nextAuraEnergy;
 
-    // Deteccion de transientes (vocales, kicks, snares) para ondas expansivas de tinta
+    // Deteccion de transientes (vocales, samples, golpes) para Shockwave Rings
     if (shockwaveCooldown > 0)
         --shockwaveCooldown;
 
@@ -940,7 +937,7 @@ void InkrushAudioProcessorEditor::timerCallback()
         shockwaves[slot].progress  = 0.0f;
         shockwaves[slot].strength  = juce::jlimit (0.40f, 1.0f, normDb);
         shockwaves[slot].seedAngle = auraTime;
-        shockwaveCooldown = 7;
+        shockwaveCooldown = 8;
     }
 
     bool anyShockwaveActive = false;
@@ -950,7 +947,7 @@ void InkrushAudioProcessorEditor::timerCallback()
         if (shockwaves[i].active)
         {
             anyShockwaveActive = true;
-            shockwaves[i].progress += 0.030f + 0.018f * crushAmount;
+            shockwaves[i].progress += 0.028f;
             if (shockwaves[i].progress >= 1.0f)
             {
                 shockwaves[i].active   = false;
@@ -963,16 +960,16 @@ void InkrushAudioProcessorEditor::timerCallback()
     const bool isActiveNow = (auraEnergy > 0.001f) || anyShockwaveActive;
     if (isActiveNow)
     {
-        auraTime += 0.065f + 0.085f * auraEnergy + 0.045f * crushAmount;
+        auraTime += 0.055f + 0.065f * auraEnergy;
         if (auraTime > juce::MathConstants<float>::twoPi * 100.0f)
             auraTime -= juce::MathConstants<float>::twoPi * 100.0f;
     }
 
-    if (phaseChanged || isActiveNow || wasActive || shockwaveFinished || (crushChanged && isActiveNow))
+    if (phaseChanged || isActiveNow || wasActive || shockwaveFinished)
     {
         const float sx = static_cast<float> (getWidth())  / static_cast<float> (baseWidth);
         const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
-        repaint (juce::Rectangle<float> (260.0f * sx, 34.0f * sy, 480.0f * sx, 480.0f * sy)
+        repaint (juce::Rectangle<float> (280.0f * sx, 54.0f * sy, 440.0f * sx, 440.0f * sy)
                      .getSmallestIntegerContainer());
     }
 }
@@ -1024,90 +1021,49 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
                      juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
     }
 
-    // Criatura central 100% estatica con Sistema Multicapa de Aura Manga / Street Ink detras
+    // Criatura central 100% estatica con Ondas Circulares de Tinta reactivas al audio detras
     const juce::Rectangle<float> creatureBounds (317.5f, 92.0f, 365.0f, 365.0f);
     const auto center = creatureBounds.getCentre();
 
+    // 1) Anillo base reactivo (radio 108 px -> 155 px, grosor 1.2f -> 2.4f px, modulacion sinusoidal suave)
     if (auraEnergy > 0.001f)
     {
-        // Capa 1: Nucleo de energia organica pulsante (85 px -> 165 px, alpha 0.0f -> 0.32f)
-        constexpr int numLobePoints = 48;
-        const float baseCoreRadius  = 85.0f + auraEnergy * (70.0f + 10.0f * crushAmount);
-        const float coreAlpha       = juce::jlimit (0.0f, 0.32f, auraEnergy * 0.32f);
+        constexpr int ringPts = 64;
+        const float baseRadius = 108.0f + auraEnergy * 47.0f; // 108 px -> 155 px
+        const float strokeW    = 1.2f + auraEnergy * 1.2f;    // 1.2f -> 2.4f px
+        const float baseAlpha  = juce::jlimit (0.0f, 0.55f, auraEnergy * 0.55f);
 
-        juce::Point<float> lobePts[numLobePoints];
-        for (int i = 0; i < numLobePoints; ++i)
+        juce::Point<float> pts[ringPts];
+        for (int k = 0; k < ringPts; ++k)
         {
-            const float theta = (static_cast<float> (i) / static_cast<float> (numLobePoints))
+            const float theta = (static_cast<float> (k) / static_cast<float> (ringPts))
                                 * juce::MathConstants<float>::twoPi;
 
-            const float lobe1  = std::sin (theta * 5.0f + auraTime * 1.6f);
-            const float lobe2  = std::cos (theta * 8.0f - auraTime * 2.3f);
-            const float lobe3  = std::sin (theta * 13.0f + auraTime * 3.1f);
-            const float wobble = 1.0f + (0.09f + 0.09f * crushAmount) * auraEnergy
-                                        * (0.55f * lobe1 + 0.30f * lobe2 + 0.15f * lobe3);
+            // Deformacion sinusoidal muy sutil tipo onda de sonido analogica suave
+            const float analogWave = 1.0f + (0.018f * auraEnergy)
+                                            * (0.65f * std::sin (theta * 3.0f + auraTime * 1.4f)
+                                               + 0.35f * std::cos (theta * 5.0f - auraTime * 2.1f));
 
-            const float r = baseCoreRadius * wobble;
-            lobePts[i] = { center.x + std::cos (theta) * r,
-                           center.y + std::sin (theta) * r };
+            const float r = baseRadius * analogWave;
+            pts[k] = { center.x + std::cos (theta) * r,
+                       center.y + std::sin (theta) * r };
         }
 
-        juce::Path organicCorePath;
-        const auto firstMid = (lobePts[numLobePoints - 1] + lobePts[0]) * 0.5f;
-        organicCorePath.startNewSubPath (firstMid);
-        for (int i = 0; i < numLobePoints; ++i)
+        juce::Path baseRingPath;
+        baseRingPath.startNewSubPath ((pts[ringPts - 1] + pts[0]) * 0.5f);
+        for (int k = 0; k < ringPts; ++k)
         {
-            const auto& curr = lobePts[i];
-            const auto& next = lobePts[(i + 1) % numLobePoints];
-            const auto mid   = (curr + next) * 0.5f;
-            organicCorePath.quadraticTo (curr, mid);
+            const auto& curr = pts[k];
+            const auto& next = pts[(k + 1) % ringPts];
+            baseRingPath.quadraticTo (curr, (curr + next) * 0.5f);
         }
-        organicCorePath.closeSubPath();
+        baseRingPath.closeSubPath();
 
-        g.setColour (juce::Colours::black.withAlpha (coreAlpha));
-        g.fillPath (organicCorePath);
-
-        // Capa 2: 24 Rayos de impacto estilo Manga (Manga Impact Lines) acoplados a audio + CRUSH
-        constexpr int numRays = 24;
-        for (int i = 0; i < numRays; ++i)
-        {
-            const float baseAngle   = (static_cast<float> (i) / static_cast<float> (numRays))
-                                      * juce::MathConstants<float>::twoPi;
-            const float angleJitter = std::sin (auraTime * 1.9f + static_cast<float> (i) * 2.17f)
-                                      * (0.032f + 0.045f * crushAmount) * auraEnergy;
-            const float angle       = baseAngle + angleJitter;
-
-            const float lenPattern  = 0.60f + 0.40f * std::abs (std::sin (static_cast<float> (i) * 1.73f
-                                                                          + auraTime * (1.15f + 1.85f * crushAmount)));
-            const float innerR      = 70.0f + static_cast<float> (i % 2) * 8.0f;
-            const float rayLen      = (24.0f + auraEnergy * (68.0f + 68.0f * crushAmount)) * lenPattern;
-            const float outerR      = innerR + rayLen;
-
-            const float cosA = std::cos (angle);
-            const float sinA = std::sin (angle);
-            const float perpX = -sinA;
-            const float perpY =  cosA;
-
-            const float halfBaseW = (1.6f + 2.5f * auraEnergy * (0.45f + 0.55f * crushAmount))
-                                    * (0.70f + 0.30f * lenPattern);
-
-            juce::Path rayPath;
-            rayPath.startNewSubPath (center.x + cosA * innerR + perpX * halfBaseW,
-                                     center.y + sinA * innerR + perpY * halfBaseW);
-            rayPath.lineTo          (center.x + cosA * outerR,
-                                     center.y + sinA * outerR);
-            rayPath.lineTo          (center.x + cosA * innerR - perpX * halfBaseW,
-                                     center.y + sinA * innerR - perpY * halfBaseW);
-            rayPath.closeSubPath();
-
-            const float rayAlpha = juce::jlimit (0.0f, 0.72f,
-                                                 auraEnergy * (0.42f + 0.30f * crushAmount) * (0.65f + 0.35f * lenPattern));
-            g.setColour (juce::Colours::black.withAlpha (rayAlpha));
-            g.fillPath (rayPath);
-        }
+        g.setColour (juce::Colours::black.withAlpha (baseAlpha));
+        g.strokePath (baseRingPath, juce::PathStrokeType (strokeW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    // Capa 3: Ondas expansivas de tinta (Ink Shockwaves, 105 px -> 215 px, alpha 0.45f -> 0.0f)
+    // 2) Ondas expansivas circulares (Shockwave Rings, 110 px -> 205 px, alpha 0.40f -> 0.0f)
     for (int i = 0; i < maxShockwaves; ++i)
     {
         const auto& sw = shockwaves[i];
@@ -1116,38 +1072,37 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
 
         const float t     = juce::jlimit (0.0f, 1.0f, sw.progress);
         const float eased = 1.0f - (1.0f - t) * (1.0f - t);
-        const float rad   = 105.0f + eased * (70.0f + 40.0f * crushAmount);
-        const float alpha = juce::jlimit (0.0f, 0.45f, (1.0f - t) * (1.0f - t) * 0.45f * sw.strength);
+        const float rad   = 110.0f + eased * 95.0f; // 110 px -> 205 px
+        const float alpha = juce::jlimit (0.0f, 0.40f, (1.0f - t) * (1.0f - t) * 0.40f * sw.strength);
 
         if (alpha <= 0.002f)
             continue;
 
-        constexpr int ringPts = 36;
-        juce::Point<float> pts[ringPts];
-        for (int k = 0; k < ringPts; ++k)
+        constexpr int wavePts = 64;
+        juce::Point<float> pts[wavePts];
+        for (int k = 0; k < wavePts; ++k)
         {
-            const float theta  = (static_cast<float> (k) / static_cast<float> (ringPts))
+            const float theta  = (static_cast<float> (k) / static_cast<float> (wavePts))
                                  * juce::MathConstants<float>::twoPi;
-            const float ripple = 1.0f + 0.028f * std::sin (theta * 6.0f + sw.seedAngle)
-                                      + 0.015f * std::cos (theta * 11.0f - sw.seedAngle * 1.4f);
+            const float ripple = 1.0f + 0.010f * std::sin (theta * 4.0f + sw.seedAngle);
             const float r = rad * ripple;
             pts[k] = { center.x + std::cos (theta) * r,
                        center.y + std::sin (theta) * r };
         }
 
-        juce::Path ringPath;
-        ringPath.startNewSubPath ((pts[ringPts - 1] + pts[0]) * 0.5f);
-        for (int k = 0; k < ringPts; ++k)
+        juce::Path waveRingPath;
+        waveRingPath.startNewSubPath ((pts[wavePts - 1] + pts[0]) * 0.5f);
+        for (int k = 0; k < wavePts; ++k)
         {
             const auto& curr = pts[k];
-            const auto& next = pts[(k + 1) % ringPts];
-            ringPath.quadraticTo (curr, (curr + next) * 0.5f);
+            const auto& next = pts[(k + 1) % wavePts];
+            waveRingPath.quadraticTo (curr, (curr + next) * 0.5f);
         }
-        ringPath.closeSubPath();
+        waveRingPath.closeSubPath();
 
-        const float strokeW = (2.8f - 1.6f * t) * (0.85f + 0.35f * crushAmount);
+        const float strokeW = 1.8f - 0.7f * t;
         g.setColour (juce::Colours::black.withAlpha (alpha));
-        g.strokePath (ringPath, juce::PathStrokeType (strokeW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (waveRingPath, juce::PathStrokeType (strokeW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     const auto& creatureImg = faseImages[juce::jlimit (0, 3, currentPhase)];
