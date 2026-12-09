@@ -33,6 +33,68 @@ juce::Font makeStreetFont (float size)
     return juce::Font (juce::FontOptions (size, juce::Font::bold).withName (chosenName));
 }
 
+juce::Font makeTitleFont (float size)
+{
+    static const juce::String chosenName = []() -> juce::String
+    {
+        const auto available = juce::Font::findAllTypefaceNames();
+        const char* preferred[] = {
+            "Impact",
+            "Arial Black",
+            "Comic Sans MS",
+            "Segoe Print",
+            "Marker Felt"
+        };
+
+        for (const char* name : preferred)
+        {
+            if (available.contains (name))
+                return name;
+        }
+
+        return juce::Font::getDefaultSansSerifFontName();
+    }();
+
+    return juce::Font (juce::FontOptions (size, juce::Font::bold).withName (chosenName));
+}
+
+void drawInkrushTitle (juce::Graphics& g, juce::Rectangle<float> bounds)
+{
+    const auto titleFont = makeTitleFont (42.0f);
+
+    juce::GlyphArrangement glyphs;
+    glyphs.addLineOfText (titleFont, "INKRUSH", 0.0f, 0.0f);
+
+    juce::Path titlePath;
+    glyphs.createPath (titlePath);
+
+    if (! titlePath.isEmpty())
+    {
+        // Estilo Graffiti / Street Tag inclinado en tinta negra solida, sin sombras
+        titlePath.applyTransform (juce::AffineTransform::shear (-0.18f, 0.0f)
+                                      .rotated (-0.035f));
+
+        const auto pathBounds = titlePath.getBounds();
+        const float scale = juce::jmin (bounds.getWidth()  / juce::jmax (1.0f, pathBounds.getWidth()),
+                                        bounds.getHeight() / juce::jmax (1.0f, pathBounds.getHeight()));
+
+        titlePath.applyTransform (
+            juce::AffineTransform::translation (-pathBounds.getX(), -pathBounds.getCentreY())
+                .scaled (scale)
+                .translated (bounds.getX(), bounds.getCentreY()));
+
+        g.setColour (juce::Colours::black);
+        g.fillPath (titlePath);
+        g.strokePath (titlePath, juce::PathStrokeType (0.9f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+    }
+    else
+    {
+        g.setColour (juce::Colours::black);
+        g.setFont (titleFont);
+        g.drawText ("INKRUSH", bounds, juce::Justification::centredLeft, false);
+    }
+}
+
 void drawStreetText (juce::Graphics& g,
                      const juce::String& text,
                      juce::Rectangle<float> bounds,
@@ -55,6 +117,53 @@ void drawStreetText (juce::Graphics& g,
     // Tinta negra principal
     g.setColour (juce::Colours::black);
     g.drawText (text, bounds, justification, false);
+}
+
+struct BypassKnobClickListener final : public juce::MouseListener
+{
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (auto* slider = dynamic_cast<juce::Slider*> (e.eventComponent))
+        {
+            if (e.getNumberOfClicks() == 1)
+            {
+                slider->getProperties().set ("bypassStartVal", slider->getValue());
+                slider->getProperties().set ("bypassSkipUp", false);
+            }
+        }
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (auto* slider = dynamic_cast<juce::Slider*> (e.eventComponent))
+        {
+            const double startVal = static_cast<double> (slider->getProperties().getWithDefault ("bypassStartVal", slider->getValue()));
+            const double target   = (startVal >= 80.0) ? 0.0 : 100.0;
+            slider->getProperties().set ("bypassSkipUp", true);
+            slider->setValue (target, juce::sendNotificationSync);
+        }
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (auto* slider = dynamic_cast<juce::Slider*> (e.eventComponent))
+        {
+            const bool skipUp = static_cast<bool> (slider->getProperties().getWithDefault ("bypassSkipUp", false));
+            slider->getProperties().set ("bypassSkipUp", false);
+
+            if (! skipUp && ! e.mouseWasDraggedSinceMouseDown() && e.getDistanceFromDragStart() < 4)
+            {
+                const double target = (slider->getValue() >= 80.0) ? 0.0 : 100.0;
+                slider->setValue (target, juce::sendNotificationSync);
+            }
+        }
+    }
+};
+
+BypassKnobClickListener& getBypassClickListener()
+{
+    static BypassKnobClickListener instance;
+    return instance;
 }
 } // namespace
 
@@ -302,6 +411,10 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
     configureKnob (mixKnob);
     configureKnob (crushKnob);
 
+    // Permite saltar entre 0% y 100% al hacer clic rapido o doble clic en BYPASS ademas de arrastrar
+    bypassKnob.setDoubleClickReturnValue (false, 0.0);
+    bypassKnob.addMouseListener (&getBypassClickListener(), false);
+
     auto& apvts = audioProcessor.getAPVTS();
     lowPassAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "lowpass", lowPassKnob);
     bypassAttachment  = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, "bypass",  bypassKnob);
@@ -318,6 +431,7 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
 InkrushAudioProcessorEditor::~InkrushAudioProcessorEditor()
 {
     stopTimer();
+    bypassKnob.removeMouseListener (&getBypassClickListener());
     prevPresetButton.setLookAndFeel (nullptr);
     nextPresetButton.setLookAndFeel (nullptr);
     lowPassKnob.setLookAndFeel (nullptr);
@@ -390,9 +504,9 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
     const float sy = static_cast<float> (getHeight()) / static_cast<float> (baseHeight);
     g.addTransform (juce::AffineTransform::scale (sx, sy));
 
-    // Area interior blanca con esquinas suavemente redondeadas (radio 22.0f)
+    // Lienzo interior blanco con marco negro fino de 3.0f px y esquinas suavemente redondeadas (radio 20.0f)
     juce::Path innerRoundedPath;
-    innerRoundedPath.addRoundedRectangle (8.0f, 8.0f, 984.0f, 684.0f, 22.0f);
+    innerRoundedPath.addRoundedRectangle (3.0f, 3.0f, 994.0f, 694.0f, 20.0f);
 
     {
         juce::Graphics::ScopedSaveState clippedState (g);
@@ -416,8 +530,8 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
         }
     }
 
-    // Titulo superior izquierdo INKRUSH (X=45, Y=42) estilo Graffiti / Street Ink
-    drawStreetText (g, "INKRUSH", { 45.0f, 40.0f, 240.0f, 48.0f }, 38.0f, juce::Justification::centredLeft, true);
+    // Titulo superior izquierdo INKRUSH estilo Graffiti / Street Tag nitido en tinta negra solida (sin sombras)
+    drawInkrushTitle (g, { 45.0f, 38.0f, 215.0f, 48.0f });
 
     // Criatura central 100% estatica y con opacidad solida 1.0f (X=340, Y=110, 320x320)
     const auto& creatureImg = faseImages[juce::jlimit (0, 3, currentPhase)];

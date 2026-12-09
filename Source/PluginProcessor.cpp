@@ -146,7 +146,7 @@ void InkrushAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     const float initBits    = apvts.getRawParameterValue ("bits")->load() / 100.0f;
     const float initMix     = apvts.getRawParameterValue ("mix")->load() / 100.0f;
     const float initLowPass = apvts.getRawParameterValue ("lowpass")->load() / 100.0f;
-    const float initBypass  = (apvts.getRawParameterValue ("bypass")->load() > 50.0f) ? 1.0f : 0.0f;
+    const float initBypass  = (apvts.getRawParameterValue ("bypass")->load() >= 80.0f) ? 1.0f : 0.0f;
 
     crushSmooth.reset   (currentSampleRate, 0.020); // 20 ms
     bitsSmooth.reset    (currentSampleRate, 0.020); // 20 ms
@@ -209,8 +209,8 @@ void InkrushAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         : (smoothedInDb * 0.86f + rawInDb * 0.14f);
     inputLevelDb.store (smoothedInDb, std::memory_order_relaxed);
 
-    // BYPASS activo al superar el 50%
-    const bool bypassed       = apvts.getRawParameterValue ("bypass")->load() > 50.0f;
+    // BYPASS activo al llevar la perilla al extremo derecho (>= 80% a 100%)
+    const bool bypassed       = apvts.getRawParameterValue ("bypass")->load() >= 80.0f;
     const float crushTarget   = apvts.getRawParameterValue ("crush")->load() / 100.0f;
     const float bitsTarget    = apvts.getRawParameterValue ("bits")->load() / 100.0f;
     const float mixTarget     = apvts.getRawParameterValue ("mix")->load() / 100.0f;
