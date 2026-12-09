@@ -99,6 +99,7 @@ private:
     InkrushAudioProcessor& audioProcessor;
 
     // Images
+    juce::Image logoImage;
     juce::Image fondoWhiteImg;
     juce::Image cityImg;
     juce::Image faseImages[4];

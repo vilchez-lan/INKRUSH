@@ -33,68 +33,6 @@ juce::Font makeStreetFont (float size)
     return juce::Font (juce::FontOptions (size, juce::Font::bold).withName (chosenName));
 }
 
-juce::Font makeTitleFont (float size)
-{
-    static const juce::String chosenName = []() -> juce::String
-    {
-        const auto available = juce::Font::findAllTypefaceNames();
-        const char* preferred[] = {
-            "Impact",
-            "Arial Black",
-            "Comic Sans MS",
-            "Segoe Print",
-            "Marker Felt"
-        };
-
-        for (const char* name : preferred)
-        {
-            if (available.contains (name))
-                return name;
-        }
-
-        return juce::Font::getDefaultSansSerifFontName();
-    }();
-
-    return juce::Font (juce::FontOptions (size, juce::Font::bold).withName (chosenName));
-}
-
-void drawInkrushTitle (juce::Graphics& g, juce::Rectangle<float> bounds)
-{
-    const auto titleFont = makeTitleFont (42.0f);
-
-    juce::GlyphArrangement glyphs;
-    glyphs.addLineOfText (titleFont, "INKRUSH", 0.0f, 0.0f);
-
-    juce::Path titlePath;
-    glyphs.createPath (titlePath);
-
-    if (! titlePath.isEmpty())
-    {
-        // Estilo Graffiti / Street Tag inclinado en tinta negra solida, sin sombras
-        titlePath.applyTransform (juce::AffineTransform::shear (-0.18f, 0.0f)
-                                      .rotated (-0.035f));
-
-        const auto pathBounds = titlePath.getBounds();
-        const float scale = juce::jmin (bounds.getWidth()  / juce::jmax (1.0f, pathBounds.getWidth()),
-                                        bounds.getHeight() / juce::jmax (1.0f, pathBounds.getHeight()));
-
-        titlePath.applyTransform (
-            juce::AffineTransform::translation (-pathBounds.getX(), -pathBounds.getCentreY())
-                .scaled (scale)
-                .translated (bounds.getX(), bounds.getCentreY()));
-
-        g.setColour (juce::Colours::black);
-        g.fillPath (titlePath);
-        g.strokePath (titlePath, juce::PathStrokeType (0.9f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
-    }
-    else
-    {
-        g.setColour (juce::Colours::black);
-        g.setFont (titleFont);
-        g.drawText ("INKRUSH", bounds, juce::Justification::centredLeft, false);
-    }
-}
-
 void drawStreetText (juce::Graphics& g,
                      const juce::String& text,
                      juce::Rectangle<float> bounds,
@@ -431,6 +369,7 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
 
     setSize (baseWidth, baseHeight);
 
+    logoImage       = loadAssetImage ("LOGOINKRUSH.png");
     fondoWhiteImg   = loadAssetImage ("fondo-white.png");
     cityImg         = loadAssetImage ("city.png");
     faseImages[0]   = loadAssetImage ("fase-1.png");
@@ -695,11 +634,21 @@ juce::Image InkrushAudioProcessorEditor::loadAssetImage (const juce::String& fil
                 .trim();
     };
 
-    const juce::String target = normalize (fileName);
+    const juce::String targetLower = fileName.fromLastOccurrenceOf ("/", false, false)
+                                             .fromLastOccurrenceOf ("\\", false, false)
+                                             .toLowerCase()
+                                             .trim();
+    const juce::String targetNorm = normalize (fileName);
 
     for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
     {
-        if (normalize (BinaryData::originalFilenames[i]) == target)
+        const juce::String origLower = juce::String (BinaryData::originalFilenames[i])
+                                           .fromLastOccurrenceOf ("/", false, false)
+                                           .fromLastOccurrenceOf ("\\", false, false)
+                                           .toLowerCase()
+                                           .trim();
+
+        if (origLower == targetLower || normalize (origLower) == targetNorm)
         {
             int dataSize = 0;
             if (const char* data = BinaryData::getNamedResource (BinaryData::namedResourceList[i], dataSize))
@@ -772,8 +721,15 @@ void InkrushAudioProcessorEditor::paint (juce::Graphics& g)
         }
     }
 
-    // Titulo superior izquierdo INKRUSH estilo Graffiti / Street Tag nitido en tinta negra solida (sin sombras)
-    drawInkrushTitle (g, { 45.0f, 38.0f, 215.0f, 48.0f });
+    // Logotipo personalizado LOGOINKRUSH.png en la esquina superior izquierda
+    if (logoImage.isValid())
+    {
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.setOpacity (1.0f);
+        g.drawImage (logoImage,
+                     juce::Rectangle<float> (28.0f, 15.0f, 250.0f, 95.0f),
+                     juce::RectanglePlacement::xLeft | juce::RectanglePlacement::yMid);
+    }
 
     // Criatura central 100% estatica y con opacidad solida 1.0f (X=317.5, Y=92, 365x365)
     const auto& creatureImg = faseImages[juce::jlimit (0, 3, currentPhase)];

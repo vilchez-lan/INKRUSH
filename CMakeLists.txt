@@ -32,13 +32,17 @@ juce_add_plugin(INKRUSH
 
 juce_generate_juce_header(INKRUSH)
 
-file(GLOB INKRUSH_PNG_FILES
-    "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/*.png"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*.png"
-)
-
 juce_add_binary_data(INKRUSH_Assets
-    SOURCES ${INKRUSH_PNG_FILES}
+    SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/LOGOINKRUSH.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/borde-perilla.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/city.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/fase-1.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/fase-2.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/fase-3.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/fase-4.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/fondo-white.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/public/assets/perilla.png"
 )
 
 target_sources(INKRUSH
