@@ -68,6 +68,9 @@ public:
     bool loadUserPreset (const juce::File& file);
     bool deleteUserPreset (const juce::File& file);
 
+    int lastEditorWidth  = 800;
+    int lastEditorHeight = 560;
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     float nextUniformBipolar() noexcept;

@@ -595,6 +595,8 @@ void InkrushAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     {
         xml->setAttribute ("activePresetName", activePresetName);
         xml->setAttribute ("currentPresetIndex", currentPresetIndex);
+        xml->setAttribute ("editorWidth", lastEditorWidth);
+        xml->setAttribute ("editorHeight", lastEditorHeight);
         copyXmlToBinary (*xml, destData);
     }
 }
@@ -606,8 +608,12 @@ void InkrushAudioProcessor::setStateInformation (const void* data, int sizeInByt
     {
         activePresetName   = xmlState->getStringAttribute ("activePresetName", "PRESET");
         currentPresetIndex = xmlState->getIntAttribute ("currentPresetIndex", -1);
+        lastEditorWidth    = juce::jlimit (500, 1600, xmlState->getIntAttribute ("editorWidth", lastEditorWidth));
+        lastEditorHeight   = juce::jlimit (350, 1120, xmlState->getIntAttribute ("editorHeight", lastEditorHeight));
         xmlState->removeAttribute ("activePresetName");
         xmlState->removeAttribute ("currentPresetIndex");
+        xmlState->removeAttribute ("editorWidth");
+        xmlState->removeAttribute ("editorHeight");
         apvts.replaceState (juce::ValueTree::fromXml (*xmlState));
     }
 }

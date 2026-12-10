@@ -558,7 +558,7 @@ InkrushAudioProcessorEditor::InkrushAudioProcessorEditor (InkrushAudioProcessor&
     if (auto* ratioConstrainer = getConstrainer())
         ratioConstrainer->setFixedAspectRatio (static_cast<double> (baseWidth) / static_cast<double> (baseHeight));
 
-    setSize (baseWidth, baseHeight);
+    setSize (audioProcessor.lastEditorWidth, audioProcessor.lastEditorHeight);
 
     logoImage       = trimTransparentMargins (loadAssetImage ("LOGOINKRUSH.png"));
 
@@ -1134,4 +1134,10 @@ void InkrushAudioProcessorEditor::resized()
 
     if (aboutOverlay != nullptr)
         aboutOverlay->setBounds (getLocalBounds());
+
+    if (getWidth() > 0 && getHeight() > 0)
+    {
+        audioProcessor.lastEditorWidth  = getWidth();
+        audioProcessor.lastEditorHeight = getHeight();
+    }
 }
