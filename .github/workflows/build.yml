@@ -21,9 +21,19 @@ jobs:
       - name: Build VST3 Release
         run: cmake --build build --config Release --target INKRUSH_VST3 -j 4
 
+      - name: Build Windows Installer (Inno Setup)
+        run: iscc installer.iss
+
       - name: Upload VST3 Artifact
         uses: actions/upload-artifact@v4
         with:
           name: INKRUSH-Windows-VST3
           path: build/INKRUSH_artefacts/Release/VST3/INKRUSH.vst3
+          if-no-files-found: error
+
+      - name: Upload Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: INKRUSH-Windows-Installer
+          path: Output/INKRUSH-v1.0.0-Windows-Installer.exe
           if-no-files-found: error
